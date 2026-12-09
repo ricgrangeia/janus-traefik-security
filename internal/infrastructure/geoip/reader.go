@@ -7,14 +7,18 @@ import (
 	"net"
 
 	"github.com/oschwald/geoip2-golang"
+
+	"github.com/janus-project/janus/domain"
 )
 
 // IPMetadata holds the geographic attributes resolved for a single IP address.
 type IPMetadata struct {
-	CountryCode string // ISO 3166-1 alpha-2, e.g. "US"; "--" when unknown
-	CountryName string // e.g. "United States"
-	City        string // e.g. "San Francisco"; empty for Country-only databases
-	Continent   string // e.g. "North America"
+	CountryCode string  // ISO 3166-1 alpha-2, e.g. "US"; domain.UnknownCountryCode when unknown
+	CountryName string  // e.g. "United States"
+	City        string  // e.g. "San Francisco"; empty for Country-only databases
+	Continent   string  // e.g. "North America"
+	Latitude    float64 // 0 for Country-only databases or unknown IPs
+	Longitude   float64
 }
 
 // Reader wraps a GeoLite2 .mmdb database. All methods are safe for concurrent use.
@@ -38,14 +42,14 @@ func NewReader(path string) (*Reader, error) {
 }
 
 // Lookup resolves geo metadata for the given IP string.
-// Returns IPMetadata with CountryCode "--" if the IP is invalid or not in the database.
+// Returns IPMetadata with CountryCode domain.UnknownCountryCode if the IP is invalid or not in the database.
 func (r *Reader) Lookup(ip string) IPMetadata {
 	if r.db == nil {
-		return IPMetadata{CountryCode: "--"}
+		return IPMetadata{CountryCode: domain.UnknownCountryCode}
 	}
 	parsed := net.ParseIP(ip)
 	if parsed == nil {
-		return IPMetadata{CountryCode: "--"}
+		return IPMetadata{CountryCode: domain.UnknownCountryCode}
 	}
 
 	// GeoLite2-City database (preferred — includes city-level detail).
@@ -55,6 +59,8 @@ func (r *Reader) Lookup(ip string) IPMetadata {
 			CountryName: rec.Country.Names["en"],
 			City:        rec.City.Names["en"],
 			Continent:   rec.Continent.Names["en"],
+			Latitude:    rec.Location.Latitude,
+			Longitude:   rec.Location.Longitude,
 		}
 	}
 
@@ -67,7 +73,7 @@ func (r *Reader) Lookup(ip string) IPMetadata {
 		}
 	}
 
-	return IPMetadata{CountryCode: "--"}
+	return IPMetadata{CountryCode: domain.UnknownCountryCode}
 }
 
 // Available reports whether a real database is loaded.

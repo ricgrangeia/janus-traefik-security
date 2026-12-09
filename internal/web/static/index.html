@@ -21,6 +21,13 @@
     @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
     .pulse-dot { animation: pulse-dot 1.5s ease-in-out infinite; }
   </style>
+  <style>
+    #access-map-svg svg { display: block; width: 100%; height: auto; }
+    #access-map path { fill: #1f2937; stroke: #030712; stroke-width: 0.15; }
+    #access-map path[data-cc] { cursor: pointer; }
+    #access-map path.selected { stroke: #ffffff; stroke-width: 0.6; }
+    #access-map circle { fill: #fbbf24; fill-opacity: 0.85; stroke: #030712; stroke-width: 0.2; cursor: pointer; }
+  </style>
 </head>
 <body class="bg-gray-950 text-gray-100 min-h-screen dark">
 
@@ -95,6 +102,10 @@
     <button id="tab-shield" onclick="switchTab('shield')"
       class="tab-btn px-4 py-2 text-xs font-semibold border-b-2 border-transparent text-gray-500 hover:text-gray-300 -mb-px transition">
       Shield
+    </button>
+    <button id="tab-access" onclick="switchTab('access')"
+      class="tab-btn px-4 py-2 text-xs font-semibold border-b-2 border-transparent text-gray-500 hover:text-gray-300 -mb-px transition">
+      Access
     </button>
     <button id="tab-intel" onclick="switchTab('intel')"
       class="tab-btn px-4 py-2 text-xs font-semibold border-b-2 border-transparent text-gray-500 hover:text-gray-300 -mb-px transition">
@@ -339,6 +350,38 @@
 
 </div><!-- end #panel-shield -->
 
+<!-- ════════════════ ACCESS TAB ══════════════════════════════════════════ -->
+<div id="panel-access" class="hidden space-y-6">
+
+  <section>
+    <div class="flex flex-wrap items-end justify-between gap-4 mb-4">
+      <div>
+        <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-widest">Access</h2>
+        <p class="text-xs text-gray-600 mt-1">Every IP seen in the period, from the daily access summary.</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <select id="access-days" onchange="setAccessFilter('days', this.value)"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
+        <select id="access-country" onchange="setAccessFilter('country', this.value)"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
+        <select id="access-verdict" onchange="setAccessFilter('verdict', this.value)"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
+      </div>
+    </div>
+    <div id="access-alerts" class="hidden mb-4 space-y-1"></div>
+    <div id="access-map" class="relative rounded-lg border border-gray-800 bg-gray-950 p-2 mb-4">
+      <div id="access-map-svg"></div>
+      <div id="access-map-tip" class="hidden absolute pointer-events-none z-10 rounded border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 whitespace-nowrap"></div>
+      <div id="access-map-legend" class="flex items-center gap-2 mt-2 text-xs text-gray-500"></div>
+    </div>
+    <div id="access-table" class="rounded-lg border border-gray-800 overflow-hidden">
+      <p class="text-gray-600 text-sm px-4 py-3">Loading…</p>
+    </div>
+    <div id="access-pager" class="flex items-center justify-between mt-3 text-xs text-gray-500"></div>
+  </section>
+
+</div><!-- end #panel-access -->
+
 <!-- ════════════════ INTELLIGENCE TAB ════════════════════════════════════ -->
 <div id="panel-intel" class="hidden space-y-6">
 
@@ -418,6 +461,26 @@
       <button onclick="closeIPDetail()" class="text-gray-600 hover:text-white text-xl leading-none px-1">×</button>
     </div>
     <div id="ip-detail-body" class="overflow-y-auto px-5 py-4 text-xs">
+      <p class="text-gray-500">Loading…</p>
+    </div>
+  </div>
+</div>
+
+<!-- ════════ IP Sheet Modal ═══════════════════════════════════════════════ -->
+<div id="ip-sheet-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70"
+  onclick="if(event.target===this) closeIPSheet()">
+  <div class="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-3xl mx-4 max-h-[85vh] flex flex-col shadow-2xl">
+    <div class="flex items-center justify-between gap-3 px-5 py-3 border-b border-gray-800 shrink-0">
+      <div class="min-w-0">
+        <p id="ip-sheet-title" class="text-sm font-semibold text-white font-mono break-all"></p>
+        <p id="ip-sheet-subtitle" class="text-xs text-gray-500 mt-0.5"></p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <div id="ip-sheet-actions" class="flex items-center gap-2"></div>
+        <button onclick="closeIPSheet()" class="text-gray-600 hover:text-white text-xl leading-none px-1">×</button>
+      </div>
+    </div>
+    <div id="ip-sheet-body" class="overflow-y-auto px-5 py-4 text-xs">
       <p class="text-gray-500">Loading…</p>
     </div>
   </div>
@@ -1042,7 +1105,7 @@ function copyFix(btn, snippet) {
 
 // ── Tab switching ────────────────────────────────────────────────────────
 function switchTab(name) {
-  ['dashboard', 'policies', 'shield', 'intel'].forEach(t => {
+  ['dashboard', 'policies', 'shield', 'access', 'intel'].forEach(t => {
     document.getElementById('panel-' + t).classList.toggle('hidden', t !== name);
     const btn = document.getElementById('tab-' + t);
     if (t === name) {
@@ -1053,8 +1116,631 @@ function switchTab(name) {
       btn.classList.replace('text-indigo-400', 'text-gray-500');
     }
   });
+  // Drop the #access hash so a reload does not reopen the Access tab.
+  if (name !== 'access' && location.hash.startsWith(ACCESS_HASH)) {
+    history.replaceState(null, '', location.pathname + location.search);
+  }
   if (name === 'shield') loadShield();
+  if (name === 'access') {
+    accessMapDays = null; // reopening the tab always reloads the map
+    loadAccess();
+  }
   if (name === 'intel') loadIntel();
+}
+
+// ── Verdicts (shared by Access and Intelligence) ─────────────────────────
+const VERDICTS = ['UNKNOWN', 'LEGITIMATE', 'SUSPICIOUS', 'HOSTILE'];
+
+function verdictColor(v) {
+  return { HOSTILE: 'text-red-400', SUSPICIOUS: 'text-amber-400', LEGITIMATE: 'text-emerald-400', UNKNOWN: 'text-gray-500' }[v] || 'text-gray-500';
+}
+
+// ── Access list ──────────────────────────────────────────────────────────
+// Filtering, sorting and paging all happen on the server; this only keeps the
+// state, mirrors it in the URL hash (#access?days=7&…) and renders a page.
+const ACCESS_PAGE_SIZE = 50;
+const ACCESS_HASH = '#access';
+const ACCESS_PERIODS = [
+  { days: 1, label: 'Today' },
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+  { days: 90, label: '90 days' },
+];
+const ACCESS_COLUMNS = [
+  { field: 'ip', label: 'IP' },
+  { field: 'operator', label: 'Operator' },
+  { field: 'country', label: 'Country' },
+  { field: 'city', label: 'City' },
+  { field: 'requests', label: 'Requests', right: true },
+  { field: 'error_rate', label: 'Err%', right: true },
+  { field: 'top_router', label: 'Top Router', right: true },
+  { field: 'verdict', label: 'Verdict', right: true },
+  { field: 'last_seen', label: 'Last seen', right: true },
+];
+const SORT_ORDERS = ['asc', 'desc'];
+const COUNTRY_CODE_RE = /^[A-Za-z]{2}$/;
+const ACCESS_DEFAULTS = { days: 1, country: '', verdict: '', sort: 'requests', order: 'desc', page: 1 };
+let accessState = { ...ACCESS_DEFAULTS };
+let accessRequestId = 0; // only the latest /api/v1/access response is rendered
+const IP_SHEET_DAYS = 90;
+// Only filters the hash; the server validates the IP for real (400).
+const IP_HASH_RE = /^[0-9A-Fa-f:.]{2,45}$/;
+let accessSheetIP = null; // IP of the open sheet, mirrored in the hash
+
+function initAccessFilters() {
+  document.getElementById('access-days').innerHTML = ACCESS_PERIODS
+    .map(p => `<option value="${p.days}">${esc(p.label)}</option>`).join('');
+  document.getElementById('access-verdict').innerHTML = '<option value="">All verdicts</option>' + VERDICTS
+    .map(v => `<option value="${v}">${v}</option>`).join('');
+  // A click on a row opens its sheet; the row's own buttons keep their action.
+  document.getElementById('access-table').addEventListener('click', e => {
+    if (e.target.closest('button')) return;
+    const tr = e.target.closest('tr[data-ip]');
+    if (tr) openIPSheet(tr.dataset.ip);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !document.getElementById('ip-sheet-modal').classList.contains('hidden')) closeIPSheet();
+  });
+}
+
+// readAccessHash loads the state from a #access hash, keeping only known values.
+function readAccessHash() {
+  if (!location.hash.startsWith(ACCESS_HASH)) return false;
+  const p = new URLSearchParams(location.hash.slice(ACCESS_HASH.length).replace(/^\?/, ''));
+  const next = { ...ACCESS_DEFAULTS };
+  const days = Number(p.get('days'));
+  if (ACCESS_PERIODS.some(x => x.days === days)) next.days = days;
+  const country = p.get('country') || '';
+  if (COUNTRY_CODE_RE.test(country)) next.country = country.toUpperCase();
+  if (VERDICTS.includes(p.get('verdict'))) next.verdict = p.get('verdict');
+  if (ACCESS_COLUMNS.some(c => c.field === p.get('sort'))) next.sort = p.get('sort');
+  if (SORT_ORDERS.includes(p.get('order'))) next.order = p.get('order');
+  const page = Number(p.get('page'));
+  if (Number.isInteger(page) && page >= 1) next.page = page;
+  accessState = next;
+  const ip = p.get('ip') || '';
+  accessSheetIP = IP_HASH_RE.test(ip) ? ip : null;
+  return true;
+}
+
+// writeAccessHash mirrors the list state, and the open sheet if any, in the hash.
+function writeAccessHash() {
+  const params = new URLSearchParams(accessState);
+  if (accessSheetIP) params.set('ip', accessSheetIP);
+  history.replaceState(null, '', ACCESS_HASH + '?' + params);
+}
+
+function openAccessFromHash() {
+  if (!readAccessHash()) return;
+  switchTab('access');
+  if (accessSheetIP) openIPSheet(accessSheetIP);
+  else closeIPSheet();
+}
+
+async function loadAccess() {
+  loadAccessAlerts();
+  loadAccessMap();
+  writeAccessHash();
+  const params = new URLSearchParams(accessState);
+  params.set('page_size', ACCESS_PAGE_SIZE);
+  document.getElementById('access-days').value = accessState.days;
+  document.getElementById('access-verdict').value = accessState.verdict;
+
+  const tableEl = document.getElementById('access-table');
+  const requestId = ++accessRequestId;
+  const res = await fetch('/api/v1/access?' + params).catch(() => null);
+  if (requestId !== accessRequestId) return;
+  if (res?.status === 503) {
+    tableEl.innerHTML = '<p class="text-gray-600 text-sm px-4 py-3">The access list needs a database: set <code>JANUS_DB_PATH</code>.</p>';
+    document.getElementById('access-pager').innerHTML = '';
+    return;
+  }
+  const data = res ? await res.json().catch(() => null) : null;
+  if (requestId !== accessRequestId) return;
+  if (!res?.ok || !data) {
+    tableEl.innerHTML = `<p class="text-red-400 text-sm px-4 py-3">Could not load the access list${data?.error ? ': ' + esc(data.error) : '.'}</p>`;
+    document.getElementById('access-pager').innerHTML = '';
+    return;
+  }
+  // A page past the end (e.g. from an old link) jumps to the last page with results.
+  const lastPage = accessPageCount(data.total, data.page_size);
+  if (data.total > 0 && accessState.page > lastPage) {
+    accessState.page = lastPage;
+    loadAccess();
+    return;
+  }
+  renderAccessCountries(data.countries);
+  renderAccessTable(data.items);
+  renderAccessPager(data);
+}
+
+function renderAccessCountries(countries) {
+  const sel = document.getElementById('access-country');
+  const options = countries.map(c =>
+    `<option value="${esc(c.country_code)}">${esc(c.country_name || c.country_code)} (${c.ips} IPs)</option>`);
+  // Keep the chosen country selectable even when the period has no IPs from it.
+  if (accessState.country && !countries.some(c => c.country_code === accessState.country)) {
+    options.push(`<option value="${esc(accessState.country)}">${esc(accessState.country)} (0 IPs)</option>`);
+  }
+  sel.innerHTML = '<option value="">All countries</option>' + options.join('');
+  sel.value = accessState.country;
+}
+
+function renderAccessTable(items) {
+  const el = document.getElementById('access-table');
+  if (!items.length) {
+    el.innerHTML = '<p class="text-gray-600 text-sm px-4 py-3">No traffic recorded for this period.</p>';
+    return;
+  }
+  const arrow = f => f === accessState.sort ? (accessState.order === 'asc' ? ' ▲' : ' ▼') : '';
+  el.innerHTML = `<table class="w-full text-xs">
+    <thead><tr class="border-b border-gray-800 text-gray-500">
+      ${ACCESS_COLUMNS.map(c => `<th onclick="sortAccess('${c.field}')"
+        class="px-4 py-2 ${c.right ? 'text-right' : 'text-left'} cursor-pointer select-none hover:text-gray-300">${esc(c.label)}${arrow(c.field)}</th>`).join('')}
+      <th class="px-4 py-2 text-right">Actions</th>
+    </tr></thead>
+    <tbody>${items.map(accessRow).join('')}</tbody></table>`;
+}
+
+function accessRow(it) {
+  const action = it.blocked
+    ? `<span class="text-[10px] px-2 py-0.5 rounded-full border border-red-700 text-red-400 bg-red-950/50 font-semibold">🚫 Blocked</span>`
+    : `<button onclick="blockIP('${esc(it.ip)}', this); setTimeout(loadAccess, 500);"
+        class="text-[10px] px-2 py-0.5 rounded-full border border-gray-700 text-gray-500 hover:border-red-700 hover:text-red-400 transition font-semibold">
+        Block
+      </button>`;
+  return `
+    <tr data-ip="${esc(it.ip)}" class="border-b border-gray-800/50 hover:bg-gray-800/30 cursor-pointer">
+      <td class="px-4 py-2 font-mono text-white">${esc(it.ip)}</td>
+      <td class="px-4 py-2 text-gray-400 truncate max-w-[14rem]" title="${esc(it.asn_org)}">${esc(it.asn_org || '--')}${it.asn ? ` <span class="text-gray-600">AS${it.asn}</span>` : ''}</td>
+      <td class="px-4 py-2 text-gray-300">${esc(it.country_name || it.country_code || '--')}</td>
+      <td class="px-4 py-2 text-gray-400">${esc(it.city)}</td>
+      <td class="px-4 py-2 text-right text-gray-300">${fmt(it.requests)}</td>
+      <td class="px-4 py-2 text-right text-gray-400">${(it.error_rate * 100).toFixed(1)}%</td>
+      <td class="px-4 py-2 text-right text-gray-500 truncate max-w-xs" title="${esc(it.top_router)}">${esc((it.top_router || '').replace('@', '@\u200b'))}</td>
+      <td class="px-4 py-2 text-right font-semibold ${verdictColor(it.verdict)}">${esc(it.verdict)}
+        <span class="text-[10px] font-normal text-gray-600">${esc(it.verdict_source)}</span></td>
+      <td class="px-4 py-2 text-right text-gray-500">${fmtDate(it.last_seen)}</td>
+      <td class="px-4 py-2 text-right">${action}</td>
+    </tr>`;
+}
+
+function accessPageCount(total, pageSize) {
+  return Math.max(1, Math.ceil(total / pageSize));
+}
+
+function renderAccessPager(data) {
+  const pages = accessPageCount(data.total, data.page_size);
+  const btn = 'px-3 py-1 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition disabled:opacity-40 disabled:cursor-not-allowed';
+  document.getElementById('access-pager').innerHTML = `
+    <span>Page ${data.page} of ${pages} · ${fmt(data.total)} IPs</span>
+    <div class="flex gap-2">
+      <button class="${btn}" onclick="goAccessPage(-1)" ${data.page <= 1 ? 'disabled' : ''}>Prev</button>
+      <button class="${btn}" onclick="goAccessPage(1)" ${data.page >= pages ? 'disabled' : ''}>Next</button>
+    </div>`;
+}
+
+// setAccessFilter changes one filter (days, country or verdict) and reloads from page 1.
+function setAccessFilter(key, value) {
+  accessState[key] = key === 'days' ? Number(value) : value;
+  accessState.page = 1;
+  loadAccess();
+}
+
+function sortAccess(field) {
+  if (accessState.sort === field) {
+    accessState.order = accessState.order === 'asc' ? 'desc' : 'asc';
+  } else {
+    accessState.sort = field;
+    accessState.order = 'desc';
+  }
+  accessState.page = 1;
+  loadAccess();
+}
+
+function goAccessPage(delta) {
+  accessState.page = Math.max(1, accessState.page + delta);
+  loadAccess();
+}
+
+// ── IP sheet ─────────────────────────────────────────────────────────────
+// Paths and user agents are chosen by attackers: every API value goes through
+// esc() or textContent, and the action buttons get their handlers with addEventListener.
+const IP_SHEET_CHART_H = 60;
+const IP_SHEET_BAR_W = 4;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const IP_SHEET_MESSAGES = {
+  400: 'Invalid IP address.',
+  404: `No traffic recorded for this IP in the last ${IP_SHEET_DAYS} days.`,
+  503: 'The IP sheet needs a database: set <code>JANUS_DB_PATH</code>.',
+};
+let ipSheetRequestId = 0; // only the latest sheet response is rendered
+
+async function openIPSheet(ip) {
+  accessSheetIP = ip;
+  writeAccessHash();
+  const modal = document.getElementById('ip-sheet-modal');
+  document.getElementById('ip-sheet-title').textContent = ip;
+  document.getElementById('ip-sheet-subtitle').textContent = '';
+  document.getElementById('ip-sheet-actions').replaceChildren();
+  const body = document.getElementById('ip-sheet-body');
+  body.innerHTML = '<p class="text-gray-500 py-4 text-center">Loading…</p>';
+  modal.classList.remove('hidden');
+  modal.classList.add('flex');
+
+  const requestId = ++ipSheetRequestId;
+  const res = await fetch(`/api/v1/access/ip/${encodeURIComponent(ip)}?days=${IP_SHEET_DAYS}`).catch(() => null);
+  if (requestId !== ipSheetRequestId) return;
+  const data = res ? await res.json().catch(() => null) : null;
+  if (requestId !== ipSheetRequestId) return;
+  if (res?.ok && data) {
+    renderIPSheet(data);
+    return;
+  }
+  const known = IP_SHEET_MESSAGES[res?.status];
+  body.innerHTML = known
+    ? `<p class="text-gray-500 py-4 text-center">${known}</p>`
+    : `<p class="text-red-400 py-4 text-center">Could not load the IP sheet${data?.error ? ': ' + esc(data.error) : '.'}</p>`;
+}
+
+function closeIPSheet() {
+  const modal = document.getElementById('ip-sheet-modal');
+  modal.classList.add('hidden');
+  modal.classList.remove('flex');
+  accessSheetIP = null;
+  // Only the Access tab owns the hash; elsewhere it would bring #access back.
+  if (!document.getElementById('panel-access').classList.contains('hidden')) writeAccessHash();
+}
+
+function renderIPSheet(d) {
+  document.getElementById('ip-sheet-title').textContent = d.ip;
+  document.getElementById('ip-sheet-subtitle').textContent = ipSheetOrigin(d);
+  renderIPSheetActions(d);
+  document.getElementById('ip-sheet-body').innerHTML = `
+    ${ipSheetSection(`Requests per day (last ${IP_SHEET_DAYS} days)`, ipSheetChart(d))}
+    ${ipSheetSection('Days', ipSheetDays(d.days))}
+    <div class="grid md:grid-cols-2 gap-4">
+      ${ipSheetSection('Top paths', ipSheetTopList(d.top_paths))}
+      ${ipSheetSection('Top user agents', ipSheetTopList(d.top_user_agents))}
+    </div>
+    ${ipSheetSection('Shield', ipSheetEvents(d.shield_events))}`;
+}
+
+function ipSheetOrigin(d) {
+  const operator = d.asn_org ? (d.asn ? `${d.asn_org} (AS${d.asn})` : d.asn_org) : '';
+  return [operator, d.city, d.country_name || d.country_code].filter(Boolean).join(' · ');
+}
+
+function ipSheetSection(title, content) {
+  return `<div class="mb-4">
+    <p class="text-[10px] uppercase tracking-wider text-gray-500 font-semibold mb-2">${esc(title)}</p>
+    ${content}
+  </div>`;
+}
+
+// renderIPSheetActions reuses the Shield and trust actions, then reloads the sheet and the list.
+function renderIPSheetActions(d) {
+  const ip = d.ip;
+  const el = document.getElementById('ip-sheet-actions');
+  el.replaceChildren();
+  if (d.blocked) {
+    el.append(ipSheetBadge('🚫 Blocked', 'border-red-700 text-red-400 bg-red-950/50'),
+      ipSheetButton('Unblock', btn => unblockIP(ip, btn), ip));
+  } else {
+    el.append(ipSheetButton('Block', btn => blockIP(ip, btn), ip));
+  }
+  el.append(d.trusted
+    ? ipSheetBadge('🛡 Trusted', 'border-emerald-700 text-emerald-400 bg-emerald-950/50')
+    : ipSheetButton('Trust', btn => toggleTrust(ip, btn, false), ip));
+}
+
+function ipSheetBadge(label, colors) {
+  const span = document.createElement('span');
+  span.className = `text-[10px] px-2 py-0.5 rounded-full border font-semibold ${colors}`;
+  span.textContent = label;
+  return span;
+}
+
+function ipSheetButton(label, action, ip) {
+  const btn = document.createElement('button');
+  btn.className = 'text-[10px] px-2 py-0.5 rounded-full border border-gray-700 text-gray-400 hover:border-indigo-500 hover:text-white transition font-semibold';
+  btn.textContent = label;
+  btn.addEventListener('click', async () => {
+    if (await action(btn)) {
+      openIPSheet(ip);
+      loadAccess();
+    }
+  });
+  return btn;
+}
+
+// utcDaysBetween lists the YYYY-MM-DD days from from to to, inclusive.
+function utcDaysBetween(from, to) {
+  const toUTC = s => {
+    const [y, m, d] = String(s ?? '').split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  const out = [];
+  for (let t = toUTC(from), end = toUTC(to); t <= end; t += DAY_MS) {
+    out.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return out;
+}
+
+function ipSheetChart(d) {
+  const byDay = new Map(d.days.map(x => [x.day, x]));
+  const days = utcDaysBetween(d.from, d.to);
+  const max = Math.max(0, ...d.days.map(x => Number(x.requests)));
+  const bars = days.map((day, i) => {
+    const row = byDay.get(day);
+    const requests = Number(row?.requests ?? 0);
+    const h = max ? requests / max * IP_SHEET_CHART_H : 0;
+    const label = row ? `${esc(day)} · ${requests} requests · ${esc(row.verdict)}` : `${esc(day)} · 0 requests`;
+    return `<rect x="${i * IP_SHEET_BAR_W}" y="${IP_SHEET_CHART_H - h}" width="${IP_SHEET_BAR_W - 1}" height="${h}"
+      class="fill-current ${verdictColor(row?.verdict)}" data-day="${esc(day)}" data-requests="${requests}"><title>${label}</title></rect>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${days.length * IP_SHEET_BAR_W} ${IP_SHEET_CHART_H}" preserveAspectRatio="none"
+      class="w-full h-20 bg-gray-950 rounded">${bars}</svg>
+    <div class="flex justify-between text-[10px] text-gray-600 mt-1">
+      <span>${esc(days[0])}</span><span>max ${fmt(max)} requests/day</span><span>${esc(days[days.length - 1])}</span>
+    </div>`;
+}
+
+function ipSheetDays(days) {
+  const rows = [...days].reverse().map(x => {
+    const errRate = x.requests ? (x.count_4xx + x.count_5xx) / x.requests * 100 : 0;
+    return `<tr class="border-b border-gray-800/40">
+      <td class="py-1 pr-3 text-gray-300">${esc(x.day)}</td>
+      <td class="py-1 pr-3 text-right text-gray-300">${fmt(x.requests)}</td>
+      <td class="py-1 pr-3 text-right text-gray-400">${errRate.toFixed(1)}%</td>
+      <td class="py-1 text-right font-semibold ${verdictColor(x.verdict)}">${esc(x.verdict)}
+        <span class="text-[10px] font-normal text-gray-600">${esc(x.verdict_source)}</span></td>
+    </tr>`;
+  }).join('');
+  return `<table class="w-full text-xs">
+    <thead><tr class="border-b border-gray-700 text-gray-600">
+      <th class="text-left py-1 pr-3">Day</th>
+      <th class="text-right py-1 pr-3">Requests</th>
+      <th class="text-right py-1 pr-3">Err%</th>
+      <th class="text-right py-1">Verdict</th>
+    </tr></thead>
+    <tbody>${rows}</tbody></table>`;
+}
+
+function ipSheetTopList(items) {
+  if (!items.length) return '<p class="text-gray-600">None recorded.</p>';
+  return `<ul class="space-y-1">${items.map(x => `
+    <li class="flex justify-between gap-3">
+      <span class="font-mono break-all text-gray-300">${esc(x.value)}</span>
+      <span class="text-gray-500 tabular-nums shrink-0">${fmt(x.requests)}</span>
+    </li>`).join('')}</ul>`;
+}
+
+function ipSheetEvents(events) {
+  if (!events.length) {
+    return '<p class="text-gray-600">No Shield blocks or unblocks recorded (this history started with the update that added the IP sheet).</p>';
+  }
+  return `<ul class="space-y-1">${events.map(e => {
+    const block = e.action === 'BLOCK';
+    const parts = [
+      `<span class="text-gray-500">${esc(fmtDate(e.at))}</span>`,
+      `<span class="font-semibold ${block ? 'text-red-400' : 'text-emerald-400'}">${esc(e.action)}</span>`,
+      `<span class="text-gray-400">${esc(e.origin)}</span>`,
+    ];
+    if (block) parts.push(`<span class="text-gray-400">${e.duration_min ? `${Number(e.duration_min)} min` : 'permanent'}</span>`);
+    return `<li>${parts.join(' · ')}</li>`;
+  }).join('')}</ul>`;
+}
+
+// ── Access map ───────────────────────────────────────────────────────────
+// Countries are coloured by malicious IPs (HOSTILE or SUSPICIOUS) in the period,
+// relative to the busiest country. Only the period changes the map.
+const MAP_LEVELS = 5;
+const MAP_LEVEL_COLORS = ['#fca5a5', '#f87171', '#ef4444', '#b91c1c', '#7f1d1d'];
+const MAP_SVG_URL = '/world.svg';
+const MAP_POINT_MIN_R = 0.8; // degrees
+const MAP_POINT_MAX_R = 3;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let accessMapDays = null;      // period the map shows; null = reload
+let accessMapRequestId = 0;    // only the latest /api/v1/access/map response is painted
+let mapSvgPromise = null;
+let mapCountries = new Map();  // country code → {ips, requests}
+let mapCities = new Map();     // mapCityKey → city
+
+// mapPoint is the projection of world.svg: equirectangular, 1 unit = 1 degree.
+function mapPoint(lat, lon) {
+  return { x: lon + 180, y: 90 - lat };
+}
+
+function mapCityKey(cc, city) {
+  return cc + '|' + city;
+}
+
+function mapLevel(ips, max) {
+  return Math.ceil(ips * MAP_LEVELS / max);
+}
+
+function ensureMapSvg() {
+  if (!mapSvgPromise) {
+    mapSvgPromise = fetch(MAP_SVG_URL)
+      .then(res => res.ok ? res.text() : Promise.reject(new Error(res.status)))
+      .then(text => {
+        const holder = document.getElementById('access-map-svg');
+        holder.innerHTML = text;
+        const svg = holder.querySelector('svg');
+        bindMapEvents(svg);
+        return svg;
+      })
+      .catch(() => { mapSvgPromise = null; return null; });
+  }
+  return mapSvgPromise;
+}
+
+function bindMapEvents(svg) {
+  svg.addEventListener('mousemove', showMapTip);
+  svg.addEventListener('mouseleave', hideMapTip);
+  svg.addEventListener('click', e => {
+    const cc = e.target.closest('[data-cc]')?.dataset.cc;
+    if (cc) setAccessFilter('country', cc === accessState.country ? '' : cc);
+  });
+}
+
+const SPIKE_DIMENSIONS = { COUNTRY: 'Country', ASN: 'Operator' };
+const SPIKE_BASELINE_DAYS = 7; // domain.SpikeBaselineDays
+
+// utcHHMM is the "HH:MM" UTC time of an RFC3339 instant.
+function utcHHMM(iso) {
+  return new Date(iso).toISOString().slice(11, 16);
+}
+
+function spikeOrigin(a) {
+  const key = a.dimension === 'ASN' ? `AS${esc(a.key)}` : esc(a.key);
+  const name = SPIKE_DIMENSIONS[a.dimension] ?? esc(a.dimension);
+  return a.label ? `${name} ${esc(a.label)} (${key})` : `${name} ${key}`;
+}
+
+// Active alerts are highlighted; older ones (up to 24 h) stay in grey.
+async function loadAccessAlerts() {
+  const el = document.getElementById('access-alerts');
+  const res = await fetch('/api/v1/access/alerts').catch(() => null);
+  const data = res?.ok ? await res.json().catch(() => null) : null;
+  const alerts = data?.alerts ?? [];
+  if (alerts.length === 0) {
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = alerts.map(a => {
+    const cls = a.active
+      ? 'border-red-800 bg-red-950 text-amber-300'
+      : 'border-gray-800 bg-gray-900 text-gray-500';
+    const earlier = a.active ? '' : ' (earlier)';
+    return `<div class="rounded border ${cls} px-3 py-2 text-xs">Traffic spike · ${spikeOrigin(a)} · ` +
+      `${fmt(a.requests)} requests since ${esc(utcHHMM(a.hour))} UTC ` +
+      `(${SPIKE_BASELINE_DAYS}-day average ${esc(Number(a.baseline).toFixed(1))}) · ${esc(utcHHMM(a.at))}${earlier}</div>`;
+  }).join('');
+  el.classList.remove('hidden');
+}
+
+async function loadAccessMap() {
+  if (accessMapDays === accessState.days) {
+    ++accessMapRequestId; // a pending request for another period must not paint
+    highlightMapCountry();
+    return;
+  }
+  const days = accessState.days;
+  const legendEl = document.getElementById('access-map-legend');
+  const requestId = ++accessMapRequestId;
+  const res = await fetch('/api/v1/access/map?' + new URLSearchParams({ days })).catch(() => null);
+  if (requestId !== accessMapRequestId) return;
+  if (res?.status === 503) {
+    legendEl.innerHTML = 'The map needs a database: set <code>JANUS_DB_PATH</code>.';
+    accessMapDays = null; // returning to this period reloads the map
+    return;
+  }
+  const data = res ? await res.json().catch(() => null) : null;
+  const svg = res?.ok && data ? await ensureMapSvg() : null;
+  if (requestId !== accessMapRequestId) return;
+  if (!svg) {
+    legendEl.innerHTML = `<span class="text-red-400">Could not load the map${data?.error ? ': ' + esc(data.error) : '.'}</span>`;
+    accessMapDays = null; // returning to this period reloads the map
+    return;
+  }
+  paintAccessMap(data);
+  accessMapDays = days;
+}
+
+function paintAccessMap(data) {
+  const svg = document.querySelector('#access-map-svg svg');
+  svg.querySelectorAll('path[data-cc]').forEach(p => {
+    delete p.dataset.level;
+    p.style.fill = '';
+  });
+  mapCountries = new Map(data.countries.map(c => [c.country_code, c]));
+  mapCities = new Map(data.cities.map(c => [mapCityKey(c.country_code, c.city), c]));
+
+  const max = Math.max(0, ...data.countries.map(c => c.ips));
+  data.countries.forEach(c => {
+    if (!COUNTRY_CODE_RE.test(c.country_code)) return;
+    const path = svg.querySelector(`path[data-cc="${c.country_code}"]`);
+    if (!path) return; // too small for the 1:110m map; still shown as a city point
+    const level = mapLevel(c.ips, max);
+    path.dataset.level = level;
+    path.style.fill = MAP_LEVEL_COLORS[level - 1];
+  });
+  svg.querySelector('#map-cities')?.remove();
+  svg.appendChild(mapCityPoints(data.cities));
+  renderMapLegend(max);
+  highlightMapCountry();
+}
+
+function mapCityPoints(cities) {
+  const group = document.createElementNS(SVG_NS, 'g');
+  group.id = 'map-cities';
+  const maxIps = Math.max(0, ...cities.map(c => c.ips));
+  cities.filter(c => COUNTRY_CODE_RE.test(c.country_code)).forEach(c => {
+    const { x, y } = mapPoint(c.latitude, c.longitude);
+    const circle = document.createElementNS(SVG_NS, 'circle');
+    circle.setAttribute('cx', x);
+    circle.setAttribute('cy', y);
+    circle.setAttribute('r', MAP_POINT_MIN_R + (MAP_POINT_MAX_R - MAP_POINT_MIN_R) * Math.sqrt(c.ips / maxIps));
+    circle.dataset.cc = c.country_code;
+    circle.dataset.city = c.city;
+    group.appendChild(circle);
+  });
+  return group;
+}
+
+// renderMapLegend shows the IP range of each level: level k holds max·(k-1)/L < ips ≤ max·k/L.
+function renderMapLegend(max) {
+  const el = document.getElementById('access-map-legend');
+  if (!max) {
+    el.textContent = 'No malicious IPs in this period.';
+    return;
+  }
+  const levels = MAP_LEVEL_COLORS.map((color, i) => {
+    const lo = Math.floor(max * i / MAP_LEVELS) + 1;
+    const hi = Math.floor(max * (i + 1) / MAP_LEVELS);
+    const range = lo > hi ? '–' : lo === hi ? fmt(lo) : `${fmt(lo)}–${fmt(hi)}`;
+    return `<span class="flex items-center gap-1"><span class="inline-block w-3 h-3 rounded-sm" style="background:${color}"></span>${range}</span>`;
+  });
+  el.innerHTML = '<span>Malicious IPs</span>' + levels.join('');
+}
+
+function highlightMapCountry() {
+  const svg = document.querySelector('#access-map-svg svg');
+  if (!svg) return;
+  svg.querySelectorAll('path.selected').forEach(p => p.classList.remove('selected'));
+  if (COUNTRY_CODE_RE.test(accessState.country)) {
+    svg.querySelector(`path[data-cc="${accessState.country}"]`)?.classList.add('selected');
+  }
+}
+
+function mapTipText(el) {
+  if (el.dataset.city !== undefined) {
+    const c = mapCities.get(mapCityKey(el.dataset.cc, el.dataset.city));
+    return `${esc(c.city)}, ${esc(c.country_name || c.country_code)} · ${fmt(c.ips)} malicious IPs · ${fmt(c.requests)} requests`;
+  }
+  const c = mapCountries.get(el.dataset.cc);
+  return `${esc(el.dataset.name)} · ${fmt(c?.ips ?? 0)} malicious IPs · ${fmt(c?.requests ?? 0)} requests`;
+}
+
+function showMapTip(e) {
+  const tip = document.getElementById('access-map-tip');
+  const el = e.target.closest('[data-cc]');
+  if (!el) {
+    hideMapTip();
+    return;
+  }
+  const box = document.getElementById('access-map').getBoundingClientRect();
+  tip.innerHTML = mapTipText(el);
+  tip.style.left = (e.clientX - box.left + 12) + 'px';
+  tip.style.top = (e.clientY - box.top + 12) + 'px';
+  tip.classList.remove('hidden');
+}
+
+function hideMapTip() {
+  document.getElementById('access-map-tip').classList.add('hidden');
 }
 
 // ── Threat Intelligence ──────────────────────────────────────────────────
@@ -1138,7 +1824,6 @@ function renderIntel(r, trusted = new Set(), blocked = new Set()) {
   // Top IPs table
   const ipsEl = document.getElementById('intel-ips');
   if (r.TopIPs && r.TopIPs.length) {
-    const classColor = c => ({ HOSTILE: 'text-red-400', SUSPICIOUS: 'text-amber-400', LEGITIMATE: 'text-emerald-400', UNKNOWN: 'text-gray-500' }[c] || 'text-gray-500');
     ipsEl.innerHTML = `<table class="w-full text-xs">
       <thead><tr class="border-b border-gray-800 text-gray-500">
         <th class="px-4 py-2 text-left">IP</th>
@@ -1175,7 +1860,7 @@ function renderIntel(r, trusted = new Set(), blocked = new Set()) {
           ipClass = 'text-red-300 line-through opacity-70';
         } else {
           verdict = ip.Classification || 'UNKNOWN';
-          verdictClass = classColor(ip.Classification);
+          verdictClass = verdictColor(ip.Classification);
           rowClass = 'border-b border-gray-800/50 hover:bg-gray-800/30';
           ipClass = 'text-white';
         }
@@ -1462,10 +2147,12 @@ async function blockIP(ip, btn) {
     btn.textContent = '✓ Blocked';
     btn.className = btn.className.replace('bg-red-900', 'bg-emerald-900').replace('text-red-300', 'text-emerald-300');
     btn.disabled = true;
+    return true;
   } catch (e) {
     btn.textContent = '✗ ' + e.message;
     btn.disabled = false;
     setTimeout(() => { btn.textContent = orig; }, 3000);
+    return false;
   }
 }
 
@@ -1480,10 +2167,12 @@ async function unblockIP(ip, btn) {
     });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? `HTTP ${res.status}`); }
     await loadShield();
+    return true;
   } catch (e) {
     btn.textContent = '✗ Error';
     btn.disabled = false;
     setTimeout(() => { btn.textContent = 'Unblock'; }, 3000);
+    return false;
   }
 }
 
@@ -1600,10 +2289,12 @@ async function toggleTrust(ip, btn, currentlyTrusted) {
     });
     if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error ?? `HTTP ${res.status}`); }
     await Promise.all([loadIntel(), loadShield()]);
+    return true;
   } catch (e) {
     btn.textContent = '✗';
     btn.disabled = false;
     setTimeout(() => { btn.textContent = orig; }, 2000);
+    return false;
   }
 }
 
@@ -1621,8 +2312,10 @@ function scoreBadge(s) {
   if (s >= 40) return 'bg-amber-900 text-amber-300';
   return 'bg-red-900 text-red-300';
 }
+// Quotes are escaped too because esc() is also used inside attribute values.
 function esc(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 function fmt(n) {
   return Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -1648,6 +2341,9 @@ function resetCountdown() {
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────
+initAccessFilters();
+window.addEventListener('hashchange', openAccessFromHash);
+openAccessFromHash();
 refresh();
 </script>
 </body>

@@ -205,6 +205,11 @@ func (r *SQLiteRepository) GetLatestScores(n int) []int {
 	return scores
 }
 
+// Close releases the database handle.
+func (r *SQLiteRepository) Close() error {
+	return r.db.Close()
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────
 
 func boolInt(b bool) int {

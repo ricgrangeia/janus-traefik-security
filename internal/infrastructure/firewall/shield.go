@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/janus-project/janus/domain"
 )
 
 const (
@@ -46,7 +48,7 @@ type BlockedEntry struct {
 	BlockedAt   time.Time  `json:"blocked_at"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
 	DurationMin int        `json:"duration_min,omitempty"` // 0 = permanent
-	Source      string     `json:"source,omitempty"`       // "manual" | "auto" — informational
+	Source      string     `json:"source,omitempty"`       // domain.ShieldOrigin of the block — informational
 }
 
 // IsPermanent reports whether the block has no expiry.
@@ -79,6 +81,7 @@ type ShieldService struct {
 	history   []historyEntry           // recent block events (auto-pruned to historyKeep window)
 	adminList []string
 	cfg       BlockConfig
+	onEvent   func(domain.ShieldEvent)
 }
 
 // shieldState is the JSON schema for the persisted state file.
@@ -133,6 +136,19 @@ func (s *ShieldService) WithBlockConfig(cfg BlockConfig) *ShieldService {
 func (s *ShieldService) WithImmunity(fn func(string) bool) *ShieldService {
 	s.immunity = fn
 	return s
+}
+
+// WithEventListener registers fn to receive every block and unblock that changed the blocklist.
+// fn runs outside the lock. Set it before the Shield is used concurrently.
+func (s *ShieldService) WithEventListener(fn func(domain.ShieldEvent)) *ShieldService {
+	s.onEvent = fn
+	return s
+}
+
+func (s *ShieldService) emit(e domain.ShieldEvent) {
+	if s.onEvent != nil {
+		s.onEvent(e)
+	}
 }
 
 // IsBlocked returns true if ip is currently blocked. Used by /auth on the hot path.
@@ -191,7 +207,7 @@ func (s *ShieldService) GetAdminWhitelist() []string {
 // blocks from the dashboard/API. Idempotent: re-blocking an already-blocked
 // IP becomes a no-op (it stays whatever it was).
 func (s *ShieldService) BlockIP(ip string) error {
-	return s.blockInternal(ip, "manual", 0)
+	return s.blockInternal(ip, domain.ShieldOriginManual, 0)
 }
 
 // BlockIPAuto adds ip with a progressive duration based on its block history
@@ -223,7 +239,7 @@ func (s *ShieldService) BlockIPAuto(ip string) (durationMin int, offenseCount in
 	}
 	s.mu.Unlock()
 
-	if err := s.blockInternal(ip, "auto", durationMin); err != nil {
+	if err := s.blockInternal(ip, domain.ShieldOriginAuto, durationMin); err != nil {
 		return 0, 0, err
 	}
 	return durationMin, offenseCount, nil
@@ -231,7 +247,7 @@ func (s *ShieldService) BlockIPAuto(ip string) (durationMin int, offenseCount in
 
 // blockInternal is the shared block path. durationMin=0 means permanent.
 // Caller must NOT hold s.mu — this function takes the lock.
-func (s *ShieldService) blockInternal(ip, source string, durationMin int) error {
+func (s *ShieldService) blockInternal(ip string, origin domain.ShieldOrigin, durationMin int) error {
 	ip = strings.TrimSpace(ip)
 	if net.ParseIP(ip) == nil {
 		return fmt.Errorf("invalid IP address: %q", ip)
@@ -246,29 +262,40 @@ func (s *ShieldService) blockInternal(ip, source string, durationMin int) error 
 		IP:          ip,
 		BlockedAt:   now,
 		DurationMin: durationMin,
-		Source:      source,
+		Source:      string(origin),
 	}
 	if durationMin > 0 {
 		exp := now.Add(time.Duration(durationMin) * time.Minute)
 		entry.ExpiresAt = &exp
 	}
 
+	// No defer: the event is emitted after the unlock.
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if existing, ok := s.blocked[ip]; ok && !existing.Expired(now) {
+		s.mu.Unlock()
 		return nil // idempotent — already blocked and still active
 	}
 	s.blocked[ip] = entry
 	s.history = append(s.history, historyEntry{IP: ip, BlockedAt: now, DurationMin: durationMin})
 	s.pruneHistoryLocked()
-	return s.saveState()
+	err := s.saveState()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s.emit(domain.ShieldEvent{IP: ip, Action: domain.ShieldActionBlock, Origin: origin, DurationMin: durationMin, At: now})
+	return nil
 }
 
-// UnblockIP removes ip from the blocklist. Idempotent. Returns true if an
-// entry was actually removed (so callers can decide whether to fire an alert).
-func (s *ShieldService) UnblockIP(ip string) error {
-	_, err := s.unblockInternal(ip)
-	return err
+// UnblockIP removes ip from the blocklist. Idempotent: only an actual removal
+// emits an event, with origin telling who lifted the block.
+func (s *ShieldService) UnblockIP(ip string, origin domain.ShieldOrigin) error {
+	removed, err := s.unblockInternal(ip)
+	if err != nil || !removed {
+		return err
+	}
+	s.emit(domain.ShieldEvent{IP: strings.TrimSpace(ip), Action: domain.ShieldActionUnblock, Origin: origin, At: time.Now().UTC()})
+	return nil
 }
 
 // unblockInternal returns whether anything was removed plus any save error.
@@ -288,7 +315,6 @@ func (s *ShieldService) unblockInternal(ip string) (removed bool, err error) {
 func (s *ShieldService) PurgeExpired() []string {
 	now := time.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var expired []string
 	for ip, e := range s.blocked {
 		if e.Expired(now) {
@@ -300,6 +326,10 @@ func (s *ShieldService) PurgeExpired() []string {
 		if err := s.saveState(); err != nil {
 			slog.Warn("shield: failed to save state after purge", "err", err)
 		}
+	}
+	s.mu.Unlock()
+	for _, ip := range expired {
+		s.emit(domain.ShieldEvent{IP: ip, Action: domain.ShieldActionUnblock, Origin: domain.ShieldOriginExpiry, At: now.UTC()})
 	}
 	return expired
 }
@@ -402,7 +432,7 @@ func (s *ShieldService) loadState() {
 		s.blocked[ip] = &BlockedEntry{
 			IP:        ip,
 			BlockedAt: now,
-			Source:    "manual",
+			Source:    string(domain.ShieldOriginManual),
 		}
 	}
 	slog.Info("shield: state migrated from legacy schema", "blocked", len(s.blocked), "admin_list", len(s.adminList))

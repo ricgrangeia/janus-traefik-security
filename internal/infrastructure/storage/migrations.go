@@ -47,6 +47,93 @@ var dbMigrations = []migration{
 		CREATE INDEX IF NOT EXISTS idx_rr_audit   ON router_results(audit_id);
 		CREATE INDEX IF NOT EXISTS idx_rr_router  ON router_results(router_name);
 	`},
+	// Per-router counts are kept apart so the day's top router stays correct
+	// across analyzer cycles and restarts.
+	{4, `
+		CREATE TABLE IF NOT EXISTS ip_daily_access (
+			day          TEXT    NOT NULL,
+			ip           TEXT    NOT NULL,
+			requests     INTEGER NOT NULL DEFAULT 0,
+			count_2xx    INTEGER NOT NULL DEFAULT 0,
+			count_4xx    INTEGER NOT NULL DEFAULT 0,
+			count_5xx    INTEGER NOT NULL DEFAULT 0,
+			country_code TEXT    NOT NULL DEFAULT '',
+			country_name TEXT    NOT NULL DEFAULT '',
+			city         TEXT    NOT NULL DEFAULT '',
+			latitude     REAL    NOT NULL DEFAULT 0,
+			longitude    REAL    NOT NULL DEFAULT 0,
+			asn          INTEGER NOT NULL DEFAULT 0,
+			asn_org      TEXT    NOT NULL DEFAULT '',
+			top_router   TEXT    NOT NULL DEFAULT '',
+			last_seen    TEXT    NOT NULL,
+			PRIMARY KEY (day, ip)
+		);
+		CREATE TABLE IF NOT EXISTS ip_daily_routers (
+			day      TEXT    NOT NULL,
+			ip       TEXT    NOT NULL,
+			router   TEXT    NOT NULL,
+			requests INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (day, ip, router)
+		);
+	`},
+	// verdict/verdict_source defaults must match domain.VerdictUnknown and domain.VerdictSourceRules.
+	{5, `
+		ALTER TABLE ip_daily_access ADD COLUMN verdict        TEXT NOT NULL DEFAULT 'UNKNOWN';
+		ALTER TABLE ip_daily_access ADD COLUMN verdict_source TEXT NOT NULL DEFAULT 'RULES';
+	`},
+	// kind values are domain.AccessDetailKind; action/origin are domain.ShieldAction/ShieldOrigin.
+	// The primary keys start with day, so the IP sheet needs the per-IP indexes.
+	{6, `
+		CREATE TABLE IF NOT EXISTS ip_daily_details (
+			day      TEXT    NOT NULL,
+			ip       TEXT    NOT NULL,
+			kind     TEXT    NOT NULL,
+			value    TEXT    NOT NULL,
+			requests INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (day, ip, kind, value)
+		);
+		CREATE INDEX IF NOT EXISTS idx_ip_daily_details_ip ON ip_daily_details(ip, kind, day);
+		CREATE INDEX IF NOT EXISTS idx_ip_daily_access_ip  ON ip_daily_access(ip, day);
+		CREATE TABLE IF NOT EXISTS shield_events (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			ip           TEXT    NOT NULL,
+			action       TEXT    NOT NULL,
+			origin       TEXT    NOT NULL,
+			duration_min INTEGER NOT NULL DEFAULT 0,
+			at           TEXT    NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_shield_events_ip ON shield_events(ip, at);
+	`},
+	// One row per day whose daily digest was sent, so a restart does not send it again.
+	{7, `
+		CREATE TABLE IF NOT EXISTS daily_digests (
+			day     TEXT NOT NULL PRIMARY KEY,
+			sent_at TEXT NOT NULL
+		);
+	`},
+	// dimension is domain.TrafficDimension; hour and at are UTC text in lastSeenLayout.
+	// The traffic_hourly key starts with hour, so the same-hour lookups and the purge use it.
+	{8, `
+		CREATE TABLE IF NOT EXISTS traffic_hourly (
+			hour      TEXT    NOT NULL,
+			dimension TEXT    NOT NULL,
+			key       TEXT    NOT NULL,
+			label     TEXT    NOT NULL DEFAULT '',
+			requests  INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (hour, dimension, key)
+		);
+		CREATE TABLE IF NOT EXISTS spike_alerts (
+			id        INTEGER PRIMARY KEY AUTOINCREMENT,
+			dimension TEXT    NOT NULL,
+			key       TEXT    NOT NULL,
+			label     TEXT    NOT NULL DEFAULT '',
+			hour      TEXT    NOT NULL,
+			requests  INTEGER NOT NULL,
+			baseline  REAL    NOT NULL,
+			at        TEXT    NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS idx_spike_alerts_at ON spike_alerts(at);
+	`},
 }
 
 // migrateUp runs all pending migrations in order.

@@ -3,6 +3,9 @@ package firewall
 import (
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/janus-project/janus/domain"
 )
 
 func newTestShield(t *testing.T) *ShieldService {
@@ -23,7 +26,7 @@ func TestBlockUnblock(t *testing.T) {
 	if !s.IsBlocked("1.2.3.4") {
 		t.Fatal("expected blocked")
 	}
-	if err := s.UnblockIP("1.2.3.4"); err != nil {
+	if err := s.UnblockIP("1.2.3.4", domain.ShieldOriginManual); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
 	if s.IsBlocked("1.2.3.4") {
@@ -99,4 +102,76 @@ func TestStatePersistsAcrossInstances(t *testing.T) {
 	if got := s2.GetAdminWhitelist(); len(got) != 1 || got[0] != "6.6.6.6" {
 		t.Fatalf("admin whitelist not persisted: %v", got)
 	}
+}
+
+// recordEvents attaches a listener that appends every Shield event to the returned slice.
+func recordEvents(s *ShieldService) *[]domain.ShieldEvent {
+	var events []domain.ShieldEvent
+	s.WithEventListener(func(e domain.ShieldEvent) { events = append(events, e) })
+	return &events
+}
+
+func assertEvents(t *testing.T, got []domain.ShieldEvent, want ...domain.ShieldEvent) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d events %+v, want %d %+v", len(got), got, len(want), want)
+	}
+	for i, w := range want {
+		g := got[i]
+		if g.IP != w.IP || g.Action != w.Action || g.Origin != w.Origin || g.DurationMin != w.DurationMin || g.At.IsZero() {
+			t.Errorf("event %d = %+v, want %+v with a time", i, g, w)
+		}
+	}
+}
+
+func TestEventsOfBlocksAndUnblocks(t *testing.T) {
+	s := newTestShield(t)
+	events := recordEvents(s)
+
+	if err := s.BlockIP("1.2.3.4"); err != nil {
+		t.Fatalf("block: %v", err)
+	}
+	assertEvents(t, *events, domain.ShieldEvent{IP: "1.2.3.4", Action: domain.ShieldActionBlock, Origin: domain.ShieldOriginManual})
+
+	_ = s.BlockIP("1.2.3.4")
+	assertEvents(t, *events, (*events)[0])
+
+	if _, _, err := s.BlockIPAuto("5.6.7.8"); err != nil {
+		t.Fatalf("auto block: %v", err)
+	}
+	if err := s.UnblockIP("1.2.3.4", domain.ShieldOriginManual); err != nil {
+		t.Fatalf("unblock: %v", err)
+	}
+	if err := s.UnblockIP("5.6.7.8", domain.ShieldOriginAIReview); err != nil {
+		t.Fatalf("unblock: %v", err)
+	}
+	assertEvents(t, *events,
+		domain.ShieldEvent{IP: "1.2.3.4", Action: domain.ShieldActionBlock, Origin: domain.ShieldOriginManual},
+		domain.ShieldEvent{IP: "5.6.7.8", Action: domain.ShieldActionBlock, Origin: domain.ShieldOriginAuto, DurationMin: 30},
+		domain.ShieldEvent{IP: "1.2.3.4", Action: domain.ShieldActionUnblock, Origin: domain.ShieldOriginManual},
+		domain.ShieldEvent{IP: "5.6.7.8", Action: domain.ShieldActionUnblock, Origin: domain.ShieldOriginAIReview},
+	)
+}
+
+func TestNoEventWithoutChange(t *testing.T) {
+	s := newTestShield(t).WithImmunity(func(ip string) bool { return ip == "10.0.0.1" })
+	events := recordEvents(s)
+
+	_ = s.UnblockIP("9.9.9.9", domain.ShieldOriginManual)
+	_ = s.BlockIP("10.0.0.1")
+	_, _, _ = s.BlockIPAuto("10.0.0.1")
+	_ = s.BlockIP("not-an-ip")
+	assertEvents(t, *events)
+}
+
+func TestPurgeExpiredEmitsExpiryEvent(t *testing.T) {
+	s := newTestShield(t)
+	events := recordEvents(s)
+	past := time.Now().Add(-time.Minute)
+	s.blocked["7.7.7.7"] = &BlockedEntry{IP: "7.7.7.7", BlockedAt: past.Add(-time.Hour), ExpiresAt: &past, DurationMin: 60}
+
+	if got := s.PurgeExpired(); len(got) != 1 || got[0] != "7.7.7.7" {
+		t.Fatalf("PurgeExpired = %v, want [7.7.7.7]", got)
+	}
+	assertEvents(t, *events, domain.ShieldEvent{IP: "7.7.7.7", Action: domain.ShieldActionUnblock, Origin: domain.ShieldOriginExpiry})
 }

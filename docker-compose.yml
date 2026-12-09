@@ -37,10 +37,20 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       TELEGRAM_SEVERITY_THRESHOLD: ${TELEGRAM_SEVERITY_THRESHOLD:-8}
+      # UTC time (HH:MM) of the daily digest of yesterday; empty = disabled.
+      JANUS_DAILY_DIGEST_AT: ${JANUS_DAILY_DIGEST_AT:-}
+      # Traffic spike alerts per country/operator; empty = defaults (on, factor 5, minimum 200 requests/hour).
+      JANUS_SPIKE_ALERTS: ${JANUS_SPIKE_ALERTS:-}
+      JANUS_SPIKE_FACTOR: ${JANUS_SPIKE_FACTOR:-}
+      JANUS_SPIKE_MIN_REQUESTS: ${JANUS_SPIKE_MIN_REQUESTS:-}
+      # Bot API server; empty = https://api.telegram.org.
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
       # Path to user-defined security policies JSON file.
       JANUS_POLICIES_PATH: ${JANUS_POLICIES_PATH:-/configs/policies.json}
       # SQLite database path. Set to empty string to use JSON fallback.
       JANUS_DB_PATH: ${JANUS_DB_PATH:-/app/data/janus.db}
+      # Days of daily per-IP access summary kept in SQLite (needs DB and access log).
+      JANUS_ACCESS_RETENTION_DAYS: ${JANUS_ACCESS_RETENTION_DAYS:-90}
       # Shield: Traefik dynamic-config YAML written by Janus at startup (forwardAuth middleware).
       JANUS_SHIELD_PATH: ${JANUS_SHIELD_PATH:-/rules/janus-middleware.yaml}
       # Shield state: JSON file where Janus persists its blocked IP list across restarts.

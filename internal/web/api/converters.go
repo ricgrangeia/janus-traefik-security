@@ -137,3 +137,137 @@ func ToPolicyDTOs(policies []domain.Policy) []PolicyDTO {
 	}
 	return out
 }
+
+func ToAccessPageDTO(p app.AccessPage) AccessPageDTO {
+	dto := AccessPageDTO{
+		Items:     make([]AccessIPDTO, 0, len(p.Items)),
+		Total:     p.Total,
+		Page:      p.Page,
+		PageSize:  p.PageSize,
+		Countries: toAccessCountryDTOs(p.Countries),
+	}
+	for _, it := range p.Items {
+		loc := it.Location
+		dto.Items = append(dto.Items, AccessIPDTO{
+			IP:            it.IP,
+			CountryCode:   loc.CountryCode,
+			CountryName:   loc.CountryName,
+			City:          loc.City,
+			Latitude:      loc.Latitude,
+			Longitude:     loc.Longitude,
+			ASN:           loc.ASN,
+			ASNOrg:        loc.ASNOrg,
+			Requests:      it.Requests,
+			Count4xx:      it.Count4xx,
+			Count5xx:      it.Count5xx,
+			ErrorRate:     it.ErrorRate(),
+			TopRouter:     it.TopRouter,
+			Verdict:       string(it.Classification.Verdict),
+			VerdictSource: string(it.Classification.Source),
+			LastSeen:      it.LastSeen,
+			Blocked:       it.Blocked,
+		})
+	}
+	return dto
+}
+
+func toAccessCountryDTOs(countries []domain.CountryAccess) []AccessCountryDTO {
+	out := make([]AccessCountryDTO, 0, len(countries))
+	for _, c := range countries {
+		out = append(out, AccessCountryDTO{
+			CountryCode: c.CountryCode,
+			CountryName: c.CountryName,
+			IPs:         c.IPs,
+			Requests:    c.Requests,
+		})
+	}
+	return out
+}
+
+func ToAccessMapDTO(m domain.AccessMap) AccessMapDTO {
+	dto := AccessMapDTO{
+		Countries: toAccessCountryDTOs(m.Countries),
+		Cities:    make([]AccessCityDTO, 0, len(m.Cities)),
+	}
+	for _, c := range m.Cities {
+		dto.Cities = append(dto.Cities, AccessCityDTO{
+			CountryCode: c.CountryCode,
+			CountryName: c.CountryName,
+			City:        c.City,
+			Latitude:    c.Latitude,
+			Longitude:   c.Longitude,
+			IPs:         c.IPs,
+			Requests:    c.Requests,
+		})
+	}
+	return dto
+}
+
+func ToSpikeAlertsDTO(list []domain.SpikeAlertStatus) SpikeAlertsDTO {
+	dto := SpikeAlertsDTO{Alerts: make([]SpikeAlertDTO, 0, len(list))}
+	for _, a := range list {
+		dto.Alerts = append(dto.Alerts, SpikeAlertDTO{
+			Dimension: string(a.Dimension),
+			Key:       a.Key,
+			Label:     a.Label,
+			Hour:      a.Hour,
+			Requests:  a.Requests,
+			Baseline:  a.Baseline,
+			At:        a.At,
+			Active:    a.Active,
+		})
+	}
+	return dto
+}
+
+// dayJSONLayout is how days (not instants) are sent in JSON.
+const dayJSONLayout = "2006-01-02"
+
+// ToIPSheetDTO converts the IP sheet. encoding/json escapes <, > and & in the
+// attacker-chosen paths and user agents; that must stay on.
+func ToIPSheetDTO(s app.IPSheet) IPSheetDTO {
+	loc := s.Location
+	dto := IPSheetDTO{
+		IP:            s.IP,
+		From:          s.From.Format(dayJSONLayout),
+		To:            s.To.Format(dayJSONLayout),
+		CountryCode:   loc.CountryCode,
+		CountryName:   loc.CountryName,
+		City:          loc.City,
+		ASN:           loc.ASN,
+		ASNOrg:        loc.ASNOrg,
+		Blocked:       s.Blocked,
+		Trusted:       s.Trusted,
+		Days:          make([]IPDayDTO, 0, len(s.Days)),
+		TopPaths:      toKeyCountDTOs(s.TopPaths),
+		TopUserAgents: toKeyCountDTOs(s.TopUserAgents),
+		ShieldEvents:  make([]ShieldEventDTO, 0, len(s.ShieldEvents)),
+	}
+	for _, d := range s.Days {
+		dto.Days = append(dto.Days, IPDayDTO{
+			Day:           d.Day.Format(dayJSONLayout),
+			Requests:      d.Requests,
+			Count4xx:      d.Count4xx,
+			Count5xx:      d.Count5xx,
+			Verdict:       string(d.Classification.Verdict),
+			VerdictSource: string(d.Classification.Source),
+		})
+	}
+	for _, e := range s.ShieldEvents {
+		dto.ShieldEvents = append(dto.ShieldEvents, ShieldEventDTO{
+			Action:      string(e.Action),
+			Origin:      string(e.Origin),
+			DurationMin: e.DurationMin,
+			At:          e.At,
+		})
+	}
+	return dto
+}
+
+func toKeyCountDTOs(counts []domain.KeyCount) []KeyCountDTO {
+	out := make([]KeyCountDTO, 0, len(counts))
+	for _, c := range counts {
+		out = append(out, KeyCountDTO{Value: c.Value, Requests: c.Requests})
+	}
+	return out
+}

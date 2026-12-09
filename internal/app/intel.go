@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/janus-project/janus/domain"
 	"github.com/janus-project/janus/internal/infrastructure/firewall"
 	"github.com/janus-project/janus/internal/infrastructure/geoip"
 	"github.com/janus-project/janus/internal/infrastructure/llm"
@@ -37,7 +38,7 @@ type IPProfile struct {
 	TopPaths       []string // up to 3 most-hit paths, formatted "path (count)"
 	TopStatuses    []string // up to 3 status codes, formatted "code:count"
 	TopUserAgents  []string // up to 2 most-seen UAs
-	Classification string   // "HOSTILE" | "SUSPICIOUS" | "LEGITIMATE" | "UNKNOWN"
+	Classification domain.Verdict
 	Reasoning      string
 }
 
@@ -88,6 +89,7 @@ type ThreatIntelService struct {
 	asnAllowlist   map[uint]bool // ASN numbers never to auto-block regardless of LLM verdict
 	notifier       ThreatNotifier
 	interval       time.Duration // 0 = scheduler disabled (manual-only via /api/v1/intel/analyze)
+	onVerdicts     func(at time.Time, verdicts map[string]domain.Verdict)
 
 	mu          sync.RWMutex
 	latest      *ThreatIntelReport
@@ -113,6 +115,12 @@ func NewThreatIntelService(
 // crawler/monitoring traffic from genuine attackers.
 func (s *ThreatIntelService) WithASN(r *geoip.ASNReader) *ThreatIntelService {
 	s.asn = r
+	return s
+}
+
+// WithVerdictListener registers fn to receive the AI verdicts of every successful analysis.
+func (s *ThreatIntelService) WithVerdictListener(fn func(at time.Time, verdicts map[string]domain.Verdict)) *ThreatIntelService {
+	s.onVerdicts = fn
 	return s
 }
 
@@ -337,10 +345,29 @@ func (s *ThreatIntelService) analyze() error {
 	s.lastCtxHash = ctxHash
 	s.mu.Unlock()
 
+	s.notifyVerdicts(report)
 	if s.autoBlock && s.shield != nil {
 		s.applyAutoBlock(report)
 	}
 	return nil
+}
+
+// notifyVerdicts passes the AI verdicts of report to the listener. UNKNOWN means
+// "not analysed" and is left out. The deterministic fallback never calls this:
+// its verdict is not the model's.
+func (s *ThreatIntelService) notifyVerdicts(report *ThreatIntelReport) {
+	if s.onVerdicts == nil {
+		return
+	}
+	verdicts := make(map[string]domain.Verdict, len(report.TopIPs))
+	for _, p := range report.TopIPs {
+		if p.Classification != domain.VerdictUnknown {
+			verdicts[p.IP] = p.Classification
+		}
+	}
+	if len(verdicts) > 0 {
+		s.onVerdicts(report.GeneratedAt, verdicts)
+	}
 }
 
 // hashIntelContext identifica o contexto enviado ao LLM. E o proprio texto do
@@ -372,7 +399,7 @@ func (s *ThreatIntelService) blockObviouslyHostile(profiles []IPProfile, start t
 		if p.Count2xx > 0 {
 			continue
 		}
-		p.Classification = "HOSTILE"
+		p.Classification = domain.VerdictHostile
 		candidates = append(candidates, p)
 	}
 	if len(candidates) == 0 {
@@ -400,7 +427,7 @@ func (s *ThreatIntelService) applyAutoBlock(r *ThreatIntelReport) {
 			slog.Info("Intel auto-block cap reached, deferring remaining HOSTILE IPs to next run", "cap", s.maxPerRun)
 			break
 		}
-		if ip.Classification != "HOSTILE" {
+		if ip.Classification != domain.VerdictHostile {
 			continue
 		}
 		if ip.ErrorRate < s.errorRateFloor {
@@ -592,11 +619,11 @@ func parseIntelResponse(raw string, profiles []IPProfile) (*ThreatIntelReport, e
 	copy(enriched, profiles)
 	for i, p := range enriched {
 		if c, ok := dto.IPClassifications[p.IP]; ok {
-			enriched[i].Classification = c.Verdict
+			enriched[i].Classification, _ = domain.ParseVerdict(c.Verdict)
 			enriched[i].Reasoning = c.Reasoning
 		}
 		if enriched[i].Classification == "" {
-			enriched[i].Classification = "UNKNOWN"
+			enriched[i].Classification = domain.VerdictUnknown
 		}
 	}
 

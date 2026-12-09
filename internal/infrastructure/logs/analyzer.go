@@ -11,6 +11,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/janus-project/janus/domain"
 )
 
 // IPStats aggregates access patterns for a single IP over the retention window.
@@ -65,9 +67,19 @@ const (
 	maxErrorSamplesPerIP     = 50   // ring-buffer cap
 	maxPathsPerIP            = 64   // bounded map cap — new keys ignored past this
 	maxUserAgentsPerIP       = 16
-	maxUserAgentLen          = 120  // truncate to avoid memory blowup from long UAs
 	analyzerMaxTrackedIPs    = 1000 // hard cap; LRU eviction beyond this protects against bot-scan memory blow-up
 )
+
+// parsedRequest is one access log line reduced to the fields the analyzer uses.
+type parsedRequest struct {
+	ip     string
+	status int
+	method string
+	path   string
+	router string
+	ua     string
+	ts     time.Time
+}
 
 type ipCounter struct {
 	total      int
@@ -91,6 +103,8 @@ type TrafficAnalyzer struct {
 	mu     sync.RWMutex
 	counts map[string]*ipCounter
 	offset int64
+
+	onCycle func([]domain.IPDayTraffic)
 }
 
 // NewTrafficAnalyzer returns an analyzer for the JSON access log at path.
@@ -100,6 +114,12 @@ func NewTrafficAnalyzer(path string, interval time.Duration) *TrafficAnalyzer {
 		interval: interval,
 		counts:   make(map[string]*ipCounter),
 	}
+}
+
+// WithCycleListener registers fn to receive this cycle's new requests aggregated per (UTC day, IP).
+func (a *TrafficAnalyzer) WithCycleListener(fn func([]domain.IPDayTraffic)) *TrafficAnalyzer {
+	a.onCycle = fn
+	return a
 }
 
 // Run starts the polling loop. Blocks until ctx is cancelled.
@@ -267,16 +287,7 @@ func (a *TrafficAnalyzer) poll() {
 	}
 	newOffset := offset + int64(len(raw))
 
-	type update struct {
-		ip     string
-		status int
-		method string
-		path   string
-		router string
-		ua     string
-		ts     time.Time
-	}
-	var updates []update
+	var updates []parsedRequest
 
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	for scanner.Scan() {
@@ -293,7 +304,7 @@ func (a *TrafficAnalyzer) poll() {
 			continue
 		}
 		ts := parseTime(e.StartUTC, e.Time)
-		updates = append(updates, update{ip, e.DownstreamStatus, e.RequestMethod, e.RequestPath, e.RouterName, e.UserAgent, ts})
+		updates = append(updates, parsedRequest{ip, e.DownstreamStatus, e.RequestMethod, e.RequestPath, e.RouterName, e.UserAgent, ts})
 	}
 
 	a.mu.Lock()
@@ -310,12 +321,12 @@ func (a *TrafficAnalyzer) poll() {
 			a.counts[u.ip] = c
 		}
 		c.total++
-		switch {
-		case u.status >= 200 && u.status < 300:
+		switch domain.ClassifyStatus(u.status) {
+		case domain.Status2xx:
 			c.count2xx++
-		case u.status >= 400 && u.status < 500:
+		case domain.Status4xx:
 			c.count4xx++
-		case u.status >= 500:
+		case domain.Status5xx:
 			c.count5xx++
 		}
 		if u.router != "" {
@@ -330,10 +341,7 @@ func (a *TrafficAnalyzer) poll() {
 			c.statuses[u.status]++
 		}
 		if u.ua != "" {
-			ua := u.ua
-			if len(ua) > maxUserAgentLen {
-				ua = ua[:maxUserAgentLen]
-			}
+			ua := domain.TruncateUserAgent(u.ua)
 			if _, exists := c.userAgents[ua]; exists || len(c.userAgents) < maxUserAgentsPerIP {
 				c.userAgents[ua]++
 			}
@@ -350,6 +358,33 @@ func (a *TrafficAnalyzer) poll() {
 		}
 	}
 	a.mu.Unlock()
+
+	// Called outside the lock so a slow listener never blocks readers.
+	if a.onCycle != nil && len(updates) > 0 {
+		a.onCycle(aggregateByIPDay(updates))
+	}
+}
+
+// aggregateByIPDay groups requests by (UTC day, IP). The day comes from each
+// request's own timestamp so requests near midnight land on the right day.
+func aggregateByIPDay(reqs []parsedRequest) []domain.IPDayTraffic {
+	type key struct {
+		day time.Time
+		ip  string
+	}
+	index := make(map[key]int)
+	var out []domain.IPDayTraffic
+	for _, r := range reqs {
+		k := key{domain.DayOf(r.ts), r.ip}
+		i, ok := index[k]
+		if !ok {
+			i = len(out)
+			index[k] = i
+			out = append(out, domain.IPDayTraffic{Day: k.day, IP: r.ip})
+		}
+		out[i].Add(r.status, r.router, r.path, r.ua, r.ts)
+	}
+	return out
 }
 
 func (a *TrafficAnalyzer) purgeOld() {

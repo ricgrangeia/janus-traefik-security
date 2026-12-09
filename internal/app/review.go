@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/janus-project/janus/domain"
 	"github.com/janus-project/janus/internal/infrastructure/firewall"
 	"github.com/janus-project/janus/internal/infrastructure/llm"
 	"github.com/janus-project/janus/internal/infrastructure/logs"
@@ -196,7 +197,7 @@ func (w *BanReviewWorker) reviewOne(ip string) {
 
 	// Verdict B → AI says it's safe to lift the ban.
 	if v == "B" {
-		if err := w.shield.UnblockIP(ip); err != nil {
+		if err := w.shield.UnblockIP(ip, domain.ShieldOriginAIReview); err != nil {
 			slog.Warn("ban review: auto-unblock failed", "ip", ip, "err", err)
 			return
 		}

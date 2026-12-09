@@ -123,6 +123,113 @@ type RouterInsightDTO struct {
 	Remediation   []string `json:"remediation"`
 }
 
+// AccessPageDTO is the response of GET /api/v1/access.
+type AccessPageDTO struct {
+	Items     []AccessIPDTO      `json:"items"`
+	Total     int                `json:"total"`
+	Page      int                `json:"page"`
+	PageSize  int                `json:"page_size"`
+	Countries []AccessCountryDTO `json:"countries"`
+}
+
+type AccessIPDTO struct {
+	IP            string    `json:"ip"`
+	CountryCode   string    `json:"country_code"`
+	CountryName   string    `json:"country_name"`
+	City          string    `json:"city"`
+	Latitude      float64   `json:"latitude"`
+	Longitude     float64   `json:"longitude"`
+	ASN           uint      `json:"asn"`
+	ASNOrg        string    `json:"asn_org"`
+	Requests      int       `json:"requests"`
+	Count4xx      int       `json:"count_4xx"`
+	Count5xx      int       `json:"count_5xx"`
+	ErrorRate     float64   `json:"error_rate"`
+	TopRouter     string    `json:"top_router"`
+	Verdict       string    `json:"verdict"`
+	VerdictSource string    `json:"verdict_source"`
+	LastSeen      time.Time `json:"last_seen"`
+	Blocked       bool      `json:"blocked"`
+}
+
+type AccessCountryDTO struct {
+	CountryCode string `json:"country_code"`
+	CountryName string `json:"country_name"`
+	IPs         int    `json:"ips"`
+	Requests    int    `json:"requests"`
+}
+
+// AccessMapDTO is the response of GET /api/v1/access/map.
+type AccessMapDTO struct {
+	Countries []AccessCountryDTO `json:"countries"`
+	Cities    []AccessCityDTO    `json:"cities"`
+}
+
+type AccessCityDTO struct {
+	CountryCode string  `json:"country_code"`
+	CountryName string  `json:"country_name"`
+	City        string  `json:"city"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
+	IPs         int     `json:"ips"`
+	Requests    int     `json:"requests"`
+}
+
+// SpikeAlertsDTO is the response of GET /api/v1/access/alerts.
+type SpikeAlertsDTO struct {
+	Alerts []SpikeAlertDTO `json:"alerts"`
+}
+
+type SpikeAlertDTO struct {
+	Dimension string    `json:"dimension"`
+	Key       string    `json:"key"`
+	Label     string    `json:"label"`
+	Hour      time.Time `json:"hour"`
+	Requests  int       `json:"requests"`
+	Baseline  float64   `json:"baseline"`
+	At        time.Time `json:"at"`
+	Active    bool      `json:"active"`
+}
+
+// IPSheetDTO is the response of GET /api/v1/access/ip/{ip}.
+type IPSheetDTO struct {
+	IP            string           `json:"ip"`
+	From          string           `json:"from"` // YYYY-MM-DD
+	To            string           `json:"to"`
+	CountryCode   string           `json:"country_code"`
+	CountryName   string           `json:"country_name"`
+	City          string           `json:"city"`
+	ASN           uint             `json:"asn"`
+	ASNOrg        string           `json:"asn_org"`
+	Blocked       bool             `json:"blocked"`
+	Trusted       bool             `json:"trusted"`
+	Days          []IPDayDTO       `json:"days"`
+	TopPaths      []KeyCountDTO    `json:"top_paths"`
+	TopUserAgents []KeyCountDTO    `json:"top_user_agents"`
+	ShieldEvents  []ShieldEventDTO `json:"shield_events"`
+}
+
+type IPDayDTO struct {
+	Day           string `json:"day"` // YYYY-MM-DD
+	Requests      int    `json:"requests"`
+	Count4xx      int    `json:"count_4xx"`
+	Count5xx      int    `json:"count_5xx"`
+	Verdict       string `json:"verdict"`
+	VerdictSource string `json:"verdict_source"`
+}
+
+type KeyCountDTO struct {
+	Value    string `json:"value"`
+	Requests int    `json:"requests"`
+}
+
+type ShieldEventDTO struct {
+	Action      string    `json:"action"`
+	Origin      string    `json:"origin"`
+	DurationMin int       `json:"duration_min"`
+	At          time.Time `json:"at"`
+}
+
 // Assert compile-time use of domain — we intentionally import domain so this
 // package is co-located with its source of truth (the domain types it mirrors).
 var _ = domain.SeverityLow

@@ -4,26 +4,42 @@ package telegram
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
+const defaultAPIBaseURL = "https://api.telegram.org"
+
 // Notifier sends messages to a Telegram chat via the Bot API.
 type Notifier struct {
-	token  string
-	chatID string
-	client *http.Client
+	token   string
+	chatID  string
+	baseURL string
+	client  *http.Client
 }
 
 // NewNotifier creates a Notifier. token is the Bot API token and chatID is the
 // target chat or channel ID. Both must be non-empty for the notifier to be enabled.
 func NewNotifier(token, chatID string) *Notifier {
 	return &Notifier{
-		token:  token,
-		chatID: chatID,
-		client: &http.Client{Timeout: 10 * time.Second},
+		token:   token,
+		chatID:  chatID,
+		baseURL: defaultAPIBaseURL,
+		client:  &http.Client{Timeout: 10 * time.Second},
 	}
+}
+
+// WithBaseURL points the notifier at another Bot API server (a proxy or a local fake in tests).
+// An empty u keeps the current one.
+func (n *Notifier) WithBaseURL(u string) *Notifier {
+	if u != "" {
+		n.baseURL = strings.TrimSuffix(u, "/")
+	}
+	return n
 }
 
 // Enabled returns true when both token and chatID are configured.
@@ -149,9 +165,13 @@ func (n *Notifier) send(text string) error {
 		return fmt.Errorf("telegram: marshal: %w", err)
 	}
 
-	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", n.token)
-	resp, err := n.client.Post(url, "application/json", bytes.NewReader(payload))
+	endpoint := n.baseURL + "/bot" + n.token + "/sendMessage"
+	resp, err := n.client.Post(endpoint, "application/json", bytes.NewReader(payload))
 	if err != nil {
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err // drop the URL: it carries the bot token
+		}
 		return fmt.Errorf("telegram: POST: %w", err)
 	}
 	defer resp.Body.Close()

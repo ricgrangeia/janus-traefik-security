@@ -55,6 +55,13 @@ Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls
 - Admin allowlist management
 - Traefik wiring instructions
 
+### Access
+- Every IP seen in the period (today, 7, 30 or 90 days), with filters by country and verdict, sortable columns, paging and a Block button per IP
+- World map of the HOSTILE / SUSPICIOUS IPs of the period: countries coloured by number of malicious IPs, points on the busiest cities; clicking a country filters the list
+- Clicking an IP opens its sheet: requests and classification per day over the last 90 days, top 5 paths and user agents, Shield blocks and unblocks, and Block/Unblock/Trust buttons. Shield events are only stored from this version on
+- Daily Telegram digest (`JANUS_DAILY_DIGEST_AT`): total IPs and requests, HOSTILE / SUSPICIOUS counts, top 5 countries and top 5 malicious IPs of the previous UTC day, with the same numbers the Access tab shows for that day, plus the IPs the Shield blocked that day (from the Shield history, so only since the IP sheet exists and only with the access log)
+- Traffic spike alert (`JANUS_SPIKE_ALERTS`, on by default): every minute, the requests of each country and operator (ASN) in the current UTC hour are compared with the average of the same hour on the 7 previous days. A spike is shown at the top of the Access tab and sent via Telegram if it is configured; the same country or operator is not alerted again for 1 hour, even after a restart. In the first 7 days, or for a new country or operator, the average is low and mostly the minimum applies. Needs GeoIP: IPs of unknown origin are not counted
+
 ### Intelligence
 - Top-20 most active IPs: country, city, hit count, error %, top router, AI verdict (HOSTILE / SUSPICIOUS / LEGITIMATE / UNKNOWN)
 - Hostile cluster cards (description, target pattern, member IPs)
@@ -120,6 +127,7 @@ open http://localhost:9090
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JANUS_DB_PATH` | `/app/data/janus.db` | SQLite database path (empty = JSON fallback) |
+| `JANUS_ACCESS_RETENTION_DAYS` | `90` | Days of daily per-IP access summary kept in SQLite (needs `JANUS_DB_PATH` and `JANUS_ACCESS_LOG_PATH`) |
 | `JANUS_HISTORY_PATH` | `/logs/audit_history.json` | JSON history path (legacy fallback) |
 
 ### Shield (Active Defense)
@@ -177,6 +185,11 @@ Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cook
 | `TELEGRAM_BOT_TOKEN` | *(empty)* | Telegram bot token (alerts disabled when unset) |
 | `TELEGRAM_CHAT_ID` | *(empty)* | Target Telegram chat ID |
 | `TELEGRAM_SEVERITY_THRESHOLD` | `8` | Min severity to trigger a Telegram alert |
+| `JANUS_DAILY_DIGEST_AT` | *(empty)* | UTC time `HH:MM` to send the previous day's digest via Telegram; empty = disabled. Needs `JANUS_DB_PATH` and Telegram. If Janus starts after that time without having sent yesterday's digest, it sends it at startup; the same day is never sent twice. UTC matches Portugal in winter and is 1 h behind in summer |
+| `JANUS_SPIKE_ALERTS` | `true` | Traffic spike alerts: a spike is when the requests of a country or operator in the current UTC hour are ≥ `JANUS_SPIKE_MIN_REQUESTS` and > `JANUS_SPIKE_FACTOR` × the average of the same hour on the 7 previous days. Needs `JANUS_DB_PATH`, `JANUS_ACCESS_LOG_PATH` and GeoIP; Telegram is optional. `false` = disabled |
+| `JANUS_SPIKE_FACTOR` | `5` | How many times the usual traffic counts as a spike (≥ 1) |
+| `JANUS_SPIKE_MIN_REQUESTS` | `200` | Minimum requests in the hour before a spike is alerted (≥ 1) |
+| `TELEGRAM_API_URL` | `https://api.telegram.org` | Bot API server (proxy or tests) |
 
 > **Portainer:** set these directly in the stack's "Environment variables" panel. No `.env` file needed.
 
@@ -197,6 +210,9 @@ Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cook
 | `GET` | `/api/v1/intel` | Latest threat intelligence report JSON |
 | `POST` | `/api/v1/intel/analyze` | Trigger background intel analysis |
 | `GET` | `/api/v1/intel/report` | Download Markdown threat report |
+| `GET` | `/api/v1/access` | Per-IP access list — params: `days, country, verdict, sort, order, page, page_size` |
+| `GET` | `/api/v1/access/map?days=N` | Countries and cities with malicious (HOSTILE / SUSPICIOUS) IPs |
+| `GET` | `/api/v1/access/ip/{ip}?days=N` | IP sheet: days, top paths and user agents, Shield events — `N` = 1/7/30/90 (default 90); 400 if the IP is invalid, 404 if there is no data |
 
 ---
 
@@ -341,6 +357,8 @@ Ricardo Grangeia — Software Engineer — Portugal
 [![Email](https://img.shields.io/badge/Email-Contact%20Me-red)](mailto:ricardo@grangeia.pt)
 
 ---
+
+World map: made with [Natural Earth](https://www.naturalearthdata.com/) (1:110m Admin 0 – Countries, public domain).
 
 ## License
 

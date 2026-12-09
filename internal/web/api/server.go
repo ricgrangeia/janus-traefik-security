@@ -34,6 +34,10 @@ type Server struct {
 	ReviewWorker    *app.BanReviewWorker
 	ConsultSvc      *app.ConsultService
 	IntelSvc        *app.ThreatIntelService
+	AccessQuery     *app.AccessQueryService
+	AccessMap       *app.AccessMapService
+	IPHistory       *app.IPHistoryService
+	SpikeAlerts     *app.SpikeAlertService
 	LogTailer       *janusLogs.AccessLogTailer
 	TrafficAnalyzer *janusLogs.TrafficAnalyzer
 	HistoryRepo     storage.Store
@@ -76,6 +80,12 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/intel/ip-activity", s.handleIntelIPActivity)
 	protected.HandleFunc("POST /api/v1/intel/analyze", s.handleIntelAnalyze)
 	protected.HandleFunc("GET /api/v1/intel/report", s.handleIntelReport)
+
+	// No method in the pattern: the "/" file server would otherwise answer other methods with 404.
+	protected.HandleFunc("/api/v1/access", s.handleAccess)
+	protected.HandleFunc("/api/v1/access/map", s.handleAccessMap)
+	protected.HandleFunc("/api/v1/access/alerts", s.handleSpikeAlerts)
+	protected.HandleFunc("/api/v1/access/ip/{ip}", s.handleIPHistory)
 
 	protected.HandleFunc("/api/v1/ai/consult", s.handleConsult)
 	protected.HandleFunc("/api/v1/ai-insights", s.handleAIInsights)
@@ -355,7 +365,7 @@ func (s *Server) handleShieldUnblock(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.Shield.UnblockIP(ip); err != nil {
+	if err := s.Shield.UnblockIP(ip, domain.ShieldOriginManual); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

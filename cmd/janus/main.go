@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/janus-project/janus/domain"
 	"github.com/janus-project/janus/internal/app"
 	"github.com/janus-project/janus/internal/infrastructure/firewall"
 	"github.com/janus-project/janus/internal/infrastructure/geoip"
@@ -49,9 +51,15 @@ type config struct {
 	HistoryPath       string
 	TelegramToken     string
 	TelegramChatID    string
+	TelegramAPIURL    string
+	DailyDigestAt     string
+	SpikeAlerts       bool
+	SpikeFactor       float64
+	SpikeMinRequests  int
 	ThreatSeverityMin int
 	PoliciesPath      string
 	DBPath            string
+	AccessRetentionDays int
 	ShieldPath        string
 	ShieldStatePath   string
 	JanusInternalURL  string
@@ -74,6 +82,9 @@ type config struct {
 	BlockStepMin            int           // extra minutes added per repeat offense in same 24h
 	BlockMaxMin             int           // hard cap on a single auto-block duration
 }
+
+// defaultAccessRetentionDays is how many days of daily per-IP access rows are kept.
+const defaultAccessRetentionDays = 90
 
 // defaultASNAllowlist holds well-known CDN, anti-DDoS, and search-engine ASNs
 // that should never be auto-blocked even if the LLM mislabels them HOSTILE.
@@ -120,6 +131,7 @@ func main() {
 	// ── History / persistence (SQLite preferred, JSON fallback) ─────────────
 	var historyRepo storage.Store
 	var richRepo storage.RichStore
+	var sqliteRepo *storage.SQLiteRepository
 	if cfg.DBPath != "" {
 		r, err := storage.NewSQLiteRepository(cfg.DBPath)
 		if err != nil {
@@ -127,6 +139,7 @@ func main() {
 		}
 		historyRepo = r
 		richRepo = r
+		sqliteRepo = r
 	} else if cfg.HistoryPath != "" {
 		historyRepo = storage.NewRepository(cfg.HistoryPath)
 	}
@@ -166,7 +179,7 @@ func main() {
 	// ── Shared Telegram notifier (used by both AI worker and intel service) ──
 	var notifier *telegram.Notifier
 	if cfg.TelegramToken != "" {
-		notifier = telegram.NewNotifier(cfg.TelegramToken, cfg.TelegramChatID)
+		notifier = telegram.NewNotifier(cfg.TelegramToken, cfg.TelegramChatID).WithBaseURL(cfg.TelegramAPIURL)
 	}
 
 	// ── Optional AI worker + consult service ─────────────────────────────
@@ -217,6 +230,33 @@ func main() {
 	if cfg.AccessLogPath != "" {
 		logTailer = janusLogs.NewAccessLogTailer(cfg.AccessLogPath, 5*time.Second)
 		trafficAnalyzer = janusLogs.NewTrafficAnalyzer(cfg.AccessLogPath, 60*time.Second)
+	}
+
+	// ── Daily per-IP access summary (needs SQLite + access log) ─────────
+	var accessRecorder *app.AccessSummaryRecorder
+	if trafficAnalyzer != nil && sqliteRepo != nil {
+		accessRecorder = app.NewAccessSummaryRecorder(sqliteRepo, app.NewGeoLocator(geoReader, asnReader), cfg.AccessRetentionDays).
+			WithClassifierInputs(whitelist.Contains, shield.IsBlocked)
+		trafficAnalyzer.WithCycleListener(accessRecorder.Record)
+		// Shield events are purged with the daily summary, so they are only stored when it runs.
+		shield.WithEventListener(app.NewShieldEventRecorder(sqliteRepo))
+	} else {
+		slog.Info("daily IP access summary disabled (needs JANUS_DB_PATH and JANUS_ACCESS_LOG_PATH)")
+	}
+
+	// The access list, map and IP sheet only read stored rows, so they do not need the access log.
+	var accessQuery *app.AccessQueryService
+	var accessMap *app.AccessMapService
+	var ipHistory *app.IPHistoryService
+	if sqliteRepo != nil {
+		accessQuery = app.NewAccessQueryService(sqliteRepo, shield.IsBlocked)
+		accessMap = app.NewAccessMapService(sqliteRepo)
+		ipHistory = app.NewIPHistoryService(sqliteRepo, sqliteRepo, shield.IsBlocked, whitelist.Contains)
+	}
+	dailyDigest := newDailyDigest(cfg, sqliteRepo, notifier)
+	spikeAlerts := newSpikeAlerts(cfg, sqliteRepo, accessRecorder != nil, notifier)
+	if spikeAlerts != nil {
+		accessRecorder.WithHourlyTraffic(sqliteRepo)
 	}
 
 	// Attach IP enricher to the AI worker so auto-block alerts carry geo + traffic context.
@@ -289,6 +329,9 @@ func main() {
 		if notifier != nil {
 			intelSvc.WithNotifier(notifier)
 		}
+		if accessRecorder != nil {
+			intelSvc.WithVerdictListener(accessRecorder.RecordAIVerdicts)
+		}
 		if cfg.IntelAutoBlock {
 			slog.Info("Intel auto-block enabled", "min_error_rate", cfg.IntelAutoBlockMinErr)
 		}
@@ -317,6 +360,10 @@ func main() {
 		ReviewWorker:    reviewWorker,
 		ConsultSvc:      consultSvc,
 		IntelSvc:        intelSvc,
+		AccessQuery:     accessQuery,
+		AccessMap:       accessMap,
+		IPHistory:       ipHistory,
+		SpikeAlerts:     spikeAlerts,
 		LogTailer:       logTailer,
 		TrafficAnalyzer: trafficAnalyzer,
 		HistoryRepo:     historyRepo,
@@ -355,6 +402,9 @@ func main() {
 	if trafficAnalyzer != nil {
 		startWorker("traffic-analyzer", trafficAnalyzer.Run)
 	}
+	if accessRecorder != nil {
+		startWorker("access-summary-purge", accessRecorder.Run)
+	}
 	if reviewWorker != nil {
 		startWorker("ban-review", reviewWorker.Run)
 	}
@@ -362,6 +412,12 @@ func main() {
 		startWorker("threat-intel", intelSvc.Run)
 	}
 	startWorker("block-expiry", expiryWorker.Run)
+	if dailyDigest != nil {
+		startWorker("daily-digest", dailyDigest.Run)
+	}
+	if spikeAlerts != nil {
+		startWorker("spike-alerts", spikeAlerts.Run)
+	}
 
 	addr := ":" + cfg.Port
 	httpSrv := &http.Server{
@@ -416,10 +472,16 @@ func loadConfig() config {
 		HistoryPath:       getEnv("JANUS_HISTORY_PATH", "/logs/audit_history.json"),
 		TelegramToken:     getEnv("TELEGRAM_BOT_TOKEN", ""),
 		TelegramChatID:    getEnv("TELEGRAM_CHAT_ID", ""),
+		TelegramAPIURL:    getEnv("TELEGRAM_API_URL", ""),
+		DailyDigestAt:     getEnv("JANUS_DAILY_DIGEST_AT", ""),
+		SpikeAlerts:       getEnvBool("JANUS_SPIKE_ALERTS", true),
+		SpikeFactor:       domain.DefaultSpikeFactor,
+		SpikeMinRequests:  domain.DefaultSpikeMinRequests,
 		ThreatSeverityMin: 8,
 		AutoBlockMin:      10,
 		PoliciesPath:      getEnv("JANUS_POLICIES_PATH", "/configs/policies.json"),
 		DBPath:            getEnv("JANUS_DB_PATH", "/app/data/janus.db"),
+		AccessRetentionDays: defaultAccessRetentionDays,
 		ShieldPath:        getEnv("JANUS_SHIELD_PATH", "/rules/janus-middleware.yaml"),
 		ShieldStatePath:   getEnv("JANUS_SHIELD_STATE_PATH", "/app/data/shield_state.json"),
 		JanusInternalURL:  getEnv("JANUS_INTERNAL_URL", "http://janus:9090"),
@@ -437,6 +499,27 @@ func loadConfig() config {
 		BlockBaseMin:           30,
 		BlockStepMin:           30,
 		BlockMaxMin:            24 * 60,
+	}
+	if v := os.Getenv("JANUS_ACCESS_RETENTION_DAYS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			cfg.AccessRetentionDays = n
+		} else {
+			slog.Warn("invalid JANUS_ACCESS_RETENTION_DAYS, using default", "value", v, "default", defaultAccessRetentionDays)
+		}
+	}
+	if v := os.Getenv("JANUS_SPIKE_FACTOR"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 1 && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			cfg.SpikeFactor = f
+		} else {
+			slog.Warn("invalid JANUS_SPIKE_FACTOR, using default", "value", v, "default", domain.DefaultSpikeFactor)
+		}
+	}
+	if v := os.Getenv("JANUS_SPIKE_MIN_REQUESTS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			cfg.SpikeMinRequests = n
+		} else {
+			slog.Warn("invalid JANUS_SPIKE_MIN_REQUESTS, using default", "value", v, "default", domain.DefaultSpikeMinRequests)
+		}
 	}
 	if v := os.Getenv("JANUS_BLOCK_BASE_MIN"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -551,6 +634,52 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// newDailyDigest returns the daily Telegram digest service, or nil (with a log line saying
+// why) when it is not configured or something it needs is missing.
+func newDailyDigest(cfg config, repo *storage.SQLiteRepository, notifier *telegram.Notifier) *app.DailyDigestService {
+	if cfg.DailyDigestAt == "" {
+		slog.Info("daily Telegram digest disabled (set JANUS_DAILY_DIGEST_AT=HH:MM, UTC)")
+		return nil
+	}
+	schedule, ok := domain.ParseDailyDigestSchedule(cfg.DailyDigestAt)
+	if !ok {
+		slog.Warn("invalid JANUS_DAILY_DIGEST_AT, daily digest disabled", "value", cfg.DailyDigestAt)
+		return nil
+	}
+	if repo == nil {
+		slog.Info("daily Telegram digest disabled (needs JANUS_DB_PATH)")
+		return nil
+	}
+	if notifier == nil || !notifier.Enabled() {
+		slog.Info("daily Telegram digest disabled (needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID)")
+		return nil
+	}
+	slog.Info("daily Telegram digest enabled", "at_utc", cfg.DailyDigestAt)
+	return app.NewDailyDigestService(repo, repo, notifier, schedule)
+}
+
+// newSpikeAlerts returns the traffic spike alert service, or nil (with a log line saying why)
+// when it is turned off or the daily access summary that feeds it does not run.
+func newSpikeAlerts(cfg config, repo *storage.SQLiteRepository, recorderOn bool, notifier *telegram.Notifier) *app.SpikeAlertService {
+	if !cfg.SpikeAlerts {
+		slog.Info("traffic spike alerts disabled (JANUS_SPIKE_ALERTS=false)")
+		return nil
+	}
+	if !recorderOn {
+		slog.Info("traffic spike alerts disabled (needs JANUS_DB_PATH and JANUS_ACCESS_LOG_PATH)")
+		return nil
+	}
+	rule := domain.SpikeRule{Factor: cfg.SpikeFactor, MinRequests: cfg.SpikeMinRequests}
+	svc := app.NewSpikeAlertService(repo, repo, rule)
+	telegramOn := notifier != nil && notifier.Enabled()
+	// Never pass a nil *Notifier: as a SpikeSender interface it would not be nil.
+	if telegramOn {
+		svc.WithSender(notifier)
+	}
+	slog.Info("traffic spike alerts enabled", "factor", cfg.SpikeFactor, "min_requests", cfg.SpikeMinRequests, "telegram", telegramOn)
+	return svc
 }
 
 func getEnvBool(key string, fallback bool) bool {
