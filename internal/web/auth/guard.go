@@ -24,6 +24,7 @@ type Guard struct {
 	apiToken     string
 	sessions     *SessionStore
 	attempts     *attemptTracker
+	trustedProxy func(ip string) bool // nil = X-Forwarded-For is never trusted
 }
 
 // NewGuard constructs a Guard. If passwordHash is empty, authentication is DISABLED
@@ -35,6 +36,13 @@ func NewGuard(passwordHash, apiToken string) *Guard {
 		sessions:     NewSessionStore(defaultSessTTL),
 		attempts:     newAttemptTracker(),
 	}
+}
+
+// WithTrustedProxy sets which peers may state the client IP in X-Forwarded-For.
+// Requests from any other peer are throttled by their own address.
+func (g *Guard) WithTrustedProxy(fn func(ip string) bool) *Guard {
+	g.trustedProxy = fn
+	return g
 }
 
 // Enabled reports whether authentication is active.
@@ -75,7 +83,7 @@ func (g *Guard) isAuthenticated(r *http.Request) bool {
 // HandleLogin validates the submitted password and issues a session cookie.
 // POST body: {"password":"..."}
 func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := g.clientIP(r)
 	if !g.attempts.allow(ip) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{
 			"error": "too many failed attempts — try again later",
@@ -165,18 +173,24 @@ func requestIsTLS(r *http.Request) bool {
 	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if i := strings.Index(xff, ","); i != -1 {
-			return strings.TrimSpace(xff[:i])
-		}
-		return strings.TrimSpace(xff)
+// clientIP returns the address used to throttle logins. Behind the trusted proxy it is the
+// last X-Forwarded-For entry, the one the proxy itself added; earlier entries come from
+// the client and can be forged.
+func (g *Guard) clientIP(r *http.Request) string {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
 	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
+	xff := r.Header.Values("X-Forwarded-For")
+	if len(xff) == 0 || g.trustedProxy == nil || !g.trustedProxy(peer) {
+		return peer
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	last := xff[len(xff)-1]
+	last = strings.TrimSpace(last[strings.LastIndex(last, ",")+1:])
+	if net.ParseIP(last) == nil {
+		return peer
+	}
+	return last
 }
 
 // ── login-attempt throttle ──────────────────────────────────────────────

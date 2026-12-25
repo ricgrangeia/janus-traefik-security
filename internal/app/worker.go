@@ -59,7 +59,7 @@ type AIAuditWorker struct {
 	store             storage.Store
 	shield            *firewall.ShieldService
 	enrichIP          IPEnricher
-	threatSeverityMin int // alert when bot_scan AI severity >= this value
+	threatSeverityMin int // send the Telegram alert when AI severity >= this value
 	autoBlockMin      int // auto-block when bot_scan severity >= this value (default 10)
 
 	mu          sync.RWMutex
@@ -279,15 +279,14 @@ func (w *AIAuditWorker) saveHistory(report domain.AuditReport) {
 	}
 }
 
-// fireThreatAlerts sends Telegram alerts for bot_scan aggressivity alerts that
-// meet the severity threshold.
+// fireThreatAlerts blocks the attackers behind bot_scan alerts when the severity reaches
+// autoBlockMin. Blocking does not depend on Telegram; the alert is only sent when Telegram
+// is on and the severity reaches its own threshold.
 func (w *AIAuditWorker) fireThreatAlerts(ai *domain.AIInsights) {
-	if w.notifier == nil || !w.notifier.Enabled() {
+	if w.shield == nil || ai.Severity < w.autoBlockMin {
 		return
 	}
-	if ai.Severity < w.threatSeverityMin {
-		return
-	}
+	notify := w.notifier != nil && w.notifier.Enabled() && ai.Severity >= w.threatSeverityMin
 
 	for _, alert := range ai.AggressivityAlerts {
 		if !strings.EqualFold(alert.Assessment, "bot_scan") {
@@ -297,8 +296,8 @@ func (w *AIAuditWorker) fireThreatAlerts(ai *domain.AIInsights) {
 		// BOT_SCAN preview alert intentionally disabled — only auto-block (IP_BANNED)
 		// alerts are sent to Telegram. Re-enable here if a noisier feed is wanted.
 
-		// Auto-block: only when severity is critical AND a suspected IP is known.
-		if w.shield != nil && ai.Severity >= w.autoBlockMin && alert.SuspectedIP != "" {
+		// SuspectedIP is only set when the access log backs it (see VLLMAnalyst).
+		if alert.SuspectedIP != "" {
 			durationMin, offense, err := w.shield.BlockIPAuto(alert.SuspectedIP)
 			if err != nil {
 				slog.Warn("Shield: auto-block failed", "ip", alert.SuspectedIP, "err", err)
@@ -307,7 +306,7 @@ func (w *AIAuditWorker) fireThreatAlerts(ai *domain.AIInsights) {
 					"ip", alert.SuspectedIP, "service", alert.ServiceName,
 					"duration_min", durationMin, "offense", offense,
 				)
-				if w.notifier != nil && w.notifier.Enabled() {
+				if notify {
 					payload := telegram.AutoBlockAlert{
 						IP:           alert.SuspectedIP,
 						ServiceName:  alert.ServiceName,

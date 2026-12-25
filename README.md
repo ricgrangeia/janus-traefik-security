@@ -10,7 +10,7 @@ Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the ga
 
 ![Janus Architecture](docs/infographic.svg)
 
-Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls Traefik's internal REST API. It never intercepts live traffic — it is a **read-only observer** paired with an **active write path** for the IP blocklist only.
+Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls Traefik's internal REST API. By default it is a **read-only observer** and live traffic does not pass through it. The exception is the Shield: on routers where you add the `janus-gate` middleware, Traefik asks Janus whether to allow each request, so those routers depend on Janus being up (see [Shield Setup](#shield-setup-traefik-integration)).
 
 ---
 
@@ -24,7 +24,7 @@ Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls
 | 5 | Policy Engine | Custom middleware policies, configuration drift detection, AI consult |
 | 6 | SQLite Memory | Persistent audit history, 30-day score trend |
 | 7 | Active Defense | IP blocklist (Shield), auto Fail2Ban, manual block/unblock |
-| 7.1 | Prison Guard | Post-ban 403 log monitoring, AI "Watch & Forgive" auto-unblock |
+| 7.1 | Prison Guard | Post-ban 403 log monitoring, AI advice on manual blocks (never lifts them) |
 | 8 | Threat Intel | GeoIP enrichment, Top-20 heavy-hitter analysis, hostile cluster detection |
 | 9 | DDD Refactor | HTTP API extracted into `internal/web/api/`, graceful shutdown, unit tests |
 | 10 | Dashboard Auth | argon2id single-admin login, sessions, bearer token, login throttle |
@@ -135,7 +135,7 @@ open http://localhost:9090
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JANUS_SHIELD_PATH` | `/rules/blocklist.yaml` | Traefik dynamic-config blocklist file |
-| `JANUS_AUTO_BLOCK_MIN` | `10` | Min AI severity (1–10) to trigger auto-block |
+| `JANUS_AUTO_BLOCK_MIN` | `10` | Min AI severity (1–10) to trigger auto-block. Only IPs that the access log shows misbehaving can be blocked (same `JANUS_INTEL_AUTOBLOCK_MIN_HITS` / `_MIN_ERROR_RATE` gates); works without Telegram |
 | `JANUS_ACCESS_LOG_PATH` | `/logs/access.log` | Traefik JSON access log path |
 | `JANUS_AUTO_WHITELIST_OWN_IP` | `false` | On every (re)start, auto-detect Janus's own public IP and add it to the admin whitelist + trusted whitelist. See [Self-Heal](#self-heal-recovering-from-a-dynamic-ip) below |
 
@@ -160,7 +160,7 @@ docker compose run --rm janus hash-password
 # type password, copy output, paste into .env as JANUS_ADMIN_PASSWORD_HASH='...'
 ```
 
-Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cookies, `Secure` flag auto-set when served over HTTPS. Login throttle: 5 attempts / 15 min per IP.
+Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cookies, `Secure` flag auto-set when served over HTTPS. Login throttle: 5 attempts / 15 min per IP. `X-Forwarded-For` is only trusted when the request comes from the host in `TRAEFIK_API_URL`.
 
 > ⚠ **Compose / Portainer `$` escaping gotcha.** The argon2id hash contains `$` separators (e.g. `$argon2id$v=19$m=…$salt$hash`). Docker Compose treats `$` as variable expansion, so if you paste the hash verbatim into a `docker-compose.yml` `environment:` block or a `.env` file loaded by compose, segments like `$v`, `$m`, `$i…` expand to empty strings and the stored value becomes garbage — login will fail with "invalid credentials" for any password.
 >
@@ -288,8 +288,10 @@ volumes:
 Then add the middleware to any router you want protected:
 
 ```
-traefik.http.routers.myapp.middlewares=janus-shield@file
+traefik.http.routers.myapp.middlewares=janus-gate@file
 ```
+
+> `janus-gate` is a `forwardAuth`: Traefik asks Janus (`/auth`) before every request to these routers. If Janus is down, they stop answering until it is back. Routers without the middleware are not affected. The gate only checks the IP blocklist — it is not a login, so it does not count as authentication in the security score.
 
 ---
 

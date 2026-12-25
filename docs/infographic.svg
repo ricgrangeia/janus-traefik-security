@@ -28,7 +28,7 @@
   <line x1="40" y1="190" x2="180" y2="190" stroke="#1e293b" stroke-width="1"/>
   <text x="50" y="208" fill="#64748b" font-size="9">access.log (JSON)</text>
   <text x="50" y="224" fill="#64748b" font-size="9">rules/ (file provider)</text>
-  <text x="50" y="240" fill="#64748b" font-size="9">janus-shield@file</text>
+  <text x="50" y="240" fill="#64748b" font-size="9">janus-gate@file</text>
   <text x="50" y="278" fill="#475569" font-size="8" font-style="italic">proxy-network</text>
 
   <!-- ── vLLM (right) ── -->

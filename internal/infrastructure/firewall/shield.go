@@ -21,7 +21,6 @@ import (
 )
 
 const (
-	gateName       = "janus-gate"            // forwardAuth middleware name
 	adminListName  = "janus-admin-whitelist" // ipAllowList for admin-only routes
 	historyWindow  = 24 * time.Hour          // window used for "blocks in last 24h" counting
 	historyKeep    = 7 * 24 * time.Hour      // total history retention to survive restarts
@@ -482,7 +481,7 @@ func (s *ShieldService) writeMiddlewareConfig() error {
 	b.WriteString("  middlewares:\n")
 
 	// janus-gate — forwardAuth: Janus is the gatekeeper, no root needed.
-	b.WriteString("    " + gateName + ":\n")
+	b.WriteString("    " + domain.GateMiddlewareName + ":\n")
 	b.WriteString("      forwardAuth:\n")
 	fmt.Fprintf(&b, "        address: \"%s/auth\"\n", s.janusURL)
 	b.WriteString("        trustForwardHeader: true\n")

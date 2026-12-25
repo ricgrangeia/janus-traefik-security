@@ -16,7 +16,7 @@ type ShieldOrigin string
 const (
 	ShieldOriginManual   ShieldOrigin = "manual"    // dashboard or API
 	ShieldOriginAuto     ShieldOrigin = "auto"      // AI or intel rules auto-block
-	ShieldOriginAIReview ShieldOrigin = "ai-review" // unblocked by the ban review
+	ShieldOriginAIReview ShieldOrigin = "ai-review" // unblocked by the ban review; no longer emitted, kept for stored events
 	ShieldOriginExpiry   ShieldOrigin = "expiry"    // the block expired
 )
 

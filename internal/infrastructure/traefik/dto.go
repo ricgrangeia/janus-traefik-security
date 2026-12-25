@@ -3,6 +3,11 @@
 // Nothing in this package is imported by the domain layer.
 package traefik
 
+import (
+	"encoding/json"
+	"strings"
+)
+
 // ── API response DTOs ─────────────────────────────────────────────────────
 // Field names and JSON tags mirror Traefik's actual API response exactly.
 // These structs must never be used outside the infrastructure layer.
@@ -38,11 +43,40 @@ type ServiceDTO struct {
 }
 
 // MiddlewareDTO represents a Traefik middleware instance.
-// The Type field is set by Traefik (e.g. "basicauth", "ratelimit").
+// Type is lowercase (e.g. "basicauth", "ratelimit").
 type MiddlewareDTO struct {
 	Type     string `json:"type"`
 	Status   string `json:"status"`
 	Provider string `json:"provider"`
+}
+
+// middlewareMetaFields are the keys of a middleware object that do not name its type.
+var middlewareMetaFields = map[string]bool{
+	"type": true, "status": true, "provider": true, "name": true, "usedBy": true, "error": true,
+}
+
+// UnmarshalJSON fills Type from the configuration key: /api/rawdata has no "type"
+// field, the type is the name of the key that holds the settings
+// (e.g. {"basicAuth": {...}, "status": "enabled"}).
+func (m *MiddlewareDTO) UnmarshalJSON(data []byte) error {
+	type plain MiddlewareDTO
+	if err := json.Unmarshal(data, (*plain)(m)); err != nil {
+		return err
+	}
+	if m.Type != "" {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		if !middlewareMetaFields[key] {
+			m.Type = strings.ToLower(key)
+			break // a middleware has exactly one type
+		}
+	}
+	return nil
 }
 
 // OverviewDTO mirrors Traefik's /api/overview response.

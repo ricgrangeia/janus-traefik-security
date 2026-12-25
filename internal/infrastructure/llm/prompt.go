@@ -37,7 +37,7 @@ Use this exact schema:
       "service_name": "<name@provider>",
       "assessment": "<one of: bot_scan | bad_code | legitimate_traffic | unknown>",
       "reasoning": "<concise classification explanation>",
-      "suspected_ip": "<optional: IP address of likely attacker if identifiable from context, else empty string>"
+      "suspected_ip": "<the IP from the 'Suspect IPs' list responsible for this traffic, else empty string>"
     }
   ],
   "router_insights": {
@@ -56,6 +56,8 @@ Focus areas:
 3. SHADOW APIS — flag routers whose rule or name implies internal tools, admin panels, debug endpoints, metrics, or undocumented APIs exposed without authentication.
 4. AGGRESSIVITY — for services with elevated 4xx/5xx error rates, classify whether the pattern looks like automated bot scanning, application bugs, or legitimate traffic spikes.
 5. ATTACK SURFACE — for each flagged router, describe specifically how an attacker would try to exploit the configuration based on its Host/Path rules.
+
+SUSPECT IP RULE: suspected_ip may only be an address copied from the 'Suspect IPs' list in the provided context. Never guess or invent an IP; when the list is absent or none matches the service, use an empty string.
 
 IMMUNITY RULE: You are strictly forbidden from recommending a ban or block for any IP listed as 'Protected' in the provided context. If a Protected IP shows elevated traffic, classify it as 'High Usage — Internal/Trusted' and do not suggest any blocking remediation for it.`
 
@@ -147,6 +149,7 @@ func BuildContext(
 	env string,
 	knownMiddlewares []string,
 	protectedIPs []string,
+	suspects []domain.SuspectIP,
 ) string {
 	payload := buildPromptPayload(report, snapshot)
 	jsonBytes, _ := json.Marshal(payload) // compact, no indent
@@ -162,12 +165,22 @@ func BuildContext(
 			strings.Join(protectedIPs, ", "))
 	}
 
+	suspectSection := ""
+	if len(suspects) > 0 {
+		var b strings.Builder
+		b.WriteString("\nSuspect IPs (from the access log, last hour):\n")
+		for _, s := range suspects {
+			fmt.Fprintf(&b, "- %s: %d requests, %.0f%% errors, mostly on %s\n", s.IP, s.Hits, s.ErrorRate*100, s.TopRouter)
+		}
+		suspectSection = b.String()
+	}
+
 	return fmt.Sprintf(`=== JANUS AUDIT SNAPSHOT ===
 Environment: %s
 Known Secure Middlewares: %s
 Overall Score: %d / 100
 Traefik Reachable: %v
-Snapshot: %s%s
+Snapshot: %s%s%s
 --- Audit (compact JSON) ---
 %s
 `,
@@ -177,6 +190,7 @@ Snapshot: %s%s
 		report.TraefikOK,
 		report.GeneratedAt.Format("2006-01-02T15:04:05Z"),
 		protectedSection,
+		suspectSection,
 		string(jsonBytes),
 	)
 }

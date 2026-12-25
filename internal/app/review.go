@@ -10,11 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/janus-project/janus/domain"
 	"github.com/janus-project/janus/internal/infrastructure/firewall"
 	"github.com/janus-project/janus/internal/infrastructure/llm"
 	"github.com/janus-project/janus/internal/infrastructure/logs"
-	"github.com/janus-project/janus/internal/infrastructure/telegram"
 )
 
 const (
@@ -40,25 +38,18 @@ type verdictDTO struct {
 	Reasoning string `json:"reasoning"`
 }
 
-// BanReviewWorker periodically asks Janus-AI whether each banned IP should
-// remain blocked, be lifted on probation, or have its ban maintained.
+// BanReviewWorker periodically asks Janus-AI how each manually banned IP is behaving.
+// The verdict is advice shown in the Shield tab: manual blocks are permanent and only
+// a person lifts them.
 // Safe for concurrent use.
 type BanReviewWorker struct {
 	shield   *firewall.ShieldService
 	tailer   *logs.AccessLogTailer
 	client   *llm.Client
 	interval time.Duration
-	notifier ThreatNotifier // optional — for IP_UNBLOCKED alerts
 
 	mu       sync.RWMutex
 	verdicts map[string]IPVerdict // IP → latest verdict
-}
-
-// WithNotifier attaches a Telegram notifier for IP_UNBLOCKED alerts when the
-// AI verdict is B (auto-unblock).
-func (w *BanReviewWorker) WithNotifier(n ThreatNotifier) *BanReviewWorker {
-	w.notifier = n
-	return w
 }
 
 // NewBanReviewWorker creates a worker. All arguments are required.
@@ -194,25 +185,6 @@ func (w *BanReviewWorker) reviewOne(ip string) {
 	w.mu.Unlock()
 
 	slog.Info("ban review: verdict", "ip", ip, "verdict", v, "hits", len(hits), "reasoning", dto.Reasoning)
-
-	// Verdict B → AI says it's safe to lift the ban.
-	if v == "B" {
-		if err := w.shield.UnblockIP(ip, domain.ShieldOriginAIReview); err != nil {
-			slog.Warn("ban review: auto-unblock failed", "ip", ip, "err", err)
-			return
-		}
-		slog.Info("ban review: IP auto-unblocked on AI probation", "ip", ip)
-		w.mu.Lock()
-		delete(w.verdicts, ip)
-		w.mu.Unlock()
-		if w.notifier != nil && w.notifier.Enabled() {
-			_ = w.notifier.SendUnblockAlert(telegram.UnblockAlert{
-				IP:     ip,
-				Source: "ai-review",
-				Reason: dto.Reasoning,
-			})
-		}
-	}
 }
 
 func verdictLabel(v string) string {

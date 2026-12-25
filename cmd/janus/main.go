@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -187,11 +188,12 @@ func main() {
 		aiWorker   *app.AIAuditWorker
 		consultSvc *app.ConsultService
 		llmClient  *llm.Client
+		analyst    *llm.VLLMAnalyst
 	)
 	if cfg.VLLMEnabled {
 		known := app.ParseKnownMiddlewares(cfg.KnownMiddlewares)
 		llmClient = llm.NewClient(cfg.VLLMURL, cfg.VLLMModel, cfg.VLLMAPIKey)
-		analyst := llm.NewAnalyst(llmClient, cfg.JanusEnv, known).
+		analyst = llm.NewAnalyst(llmClient, cfg.JanusEnv, known).
 			WithProtectedIPs(whitelist.List)
 		aiWorker = app.NewAIAuditWorker(
 			client, auditor, analyst,
@@ -230,6 +232,15 @@ func main() {
 	if cfg.AccessLogPath != "" {
 		logTailer = janusLogs.NewAccessLogTailer(cfg.AccessLogPath, 5*time.Second)
 		trafficAnalyzer = janusLogs.NewTrafficAnalyzer(cfg.AccessLogPath, 60*time.Second)
+	}
+
+	// The AI audit may only accuse IPs that the access log shows misbehaving, under the
+	// same evidence gates as the threat-intel auto-block.
+	if analyst != nil && trafficAnalyzer != nil {
+		rule := domain.SuspectRule{MinHits: cfg.IntelAutoBlockMinHits, MinErrorRate: cfg.IntelAutoBlockMinErr}
+		analyst.WithSuspects(app.SuspectSource(trafficAnalyzer, rule, func(ip string) bool {
+			return whitelist.Contains(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
+		}))
 	}
 
 	// ── Daily per-IP access summary (needs SQLite + access log) ─────────
@@ -305,9 +316,6 @@ func main() {
 	var reviewWorker *app.BanReviewWorker
 	if llmClient != nil && logTailer != nil {
 		reviewWorker = app.NewBanReviewWorker(shield, logTailer, llmClient, cfg.ReviewInterval)
-		if notifier != nil {
-			reviewWorker.WithNotifier(notifier)
-		}
 	}
 
 	// ── Block expiry worker — releases auto-blocks when their duration elapses ──
@@ -344,7 +352,8 @@ func main() {
 	}
 
 	// ── Auth guard (dashboard login) ────────────────────────────────────
-	guard := auth.NewGuard(cfg.AdminPasswordHash, cfg.APIToken)
+	guard := auth.NewGuard(cfg.AdminPasswordHash, cfg.APIToken).
+		WithTrustedProxy(netinfo.HostMatcher(cfg.TraefikURL, 2*time.Second))
 	if !guard.Enabled() {
 		slog.Warn("dashboard authentication is DISABLED — set JANUS_ADMIN_PASSWORD_HASH to protect the UI before exposing it to the internet")
 	} else {

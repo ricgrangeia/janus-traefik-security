@@ -13,6 +13,10 @@ const (
 	MiddlewareUnknown     MiddlewareType = ""
 )
 
+// GateMiddlewareName is the forwardAuth middleware Janus writes for Traefik to enforce
+// the IP blocklist.
+const GateMiddlewareName = "janus-gate"
+
 // MiddlewareDescriptor is a value object describing a resolved middleware instance.
 // Equality is determined by field values, not by object identity.
 type MiddlewareDescriptor struct {

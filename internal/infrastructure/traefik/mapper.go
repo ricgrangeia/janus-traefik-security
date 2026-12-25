@@ -57,11 +57,20 @@ func mapMiddlewares(raw map[string]MiddlewareDTO) map[string]domain.MiddlewareDe
 	for name, m := range raw {
 		out[name] = domain.MiddlewareDescriptor{
 			Name:     name,
-			Type:     mapMiddlewareType(m.Type),
+			Type:     middlewareTypeOf(name, m),
 			Provider: m.Provider,
 		}
 	}
 	return out
+}
+
+// middlewareTypeOf maps a middleware to its security category. The Janus gate is a
+// forwardAuth but only checks the IP blocklist, so it must not count as authentication.
+func middlewareTypeOf(name string, m MiddlewareDTO) domain.MiddlewareType {
+	if strings.SplitN(name, "@", 2)[0] == domain.GateMiddlewareName {
+		return domain.MiddlewareUnknown
+	}
+	return mapMiddlewareType(m.Type)
 }
 
 // mapMiddlewareType resolves Traefik's raw type string to a domain MiddlewareType.
