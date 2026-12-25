@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -131,26 +132,32 @@ func decodeIP(r *http.Request) (string, error) {
 	return body.IP, nil
 }
 
-// extractForwardedIP reads the real client IP from a Traefik forwardAuth request.
-func extractForwardedIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		if idx := strings.Index(xff, ","); idx != -1 {
-			return strings.TrimSpace(xff[:idx])
+// forwardedIPs returns every address a Traefik forwardAuth request claims to come from.
+// When Traefik trusts incoming headers the client can prepend forged entries to
+// X-Forwarded-For, so no single position can be taken as the real client.
+func forwardedIPs(r *http.Request) []string {
+	var ips []string
+	for _, header := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		for _, value := range r.Header.Values(header) {
+			for _, ip := range strings.Split(value, ",") {
+				if ip = strings.TrimSpace(ip); ip != "" {
+					ips = append(ips, ip)
+				}
+			}
 		}
-		return strings.TrimSpace(xff)
 	}
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return strings.TrimSpace(xri)
+	if len(ips) == 0 {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		ips = append(ips, host)
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	return ips
 }
 
 // ── /auth (Traefik forwardAuth target) ───────────────────────────────────
 
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
-	ip := extractForwardedIP(r)
-	if ip != "" && s.Shield.IsBlocked(ip) {
+	// One blocked address is enough: a forged entry can only get its sender refused.
+	if slices.ContainsFunc(forwardedIPs(r), s.Shield.IsBlocked) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}

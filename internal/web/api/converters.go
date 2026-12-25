@@ -19,7 +19,7 @@ func ToRouterAuditDTOs(audits []domain.RouterAudit) []RouterAuditDTO {
 			Issues:      make([]IssueDTO, 0, len(a.Issues)),
 		}
 		if !a.IsClean() && !a.Router.IsRedirect {
-			dto.RemediationSnippet = app.FormatDockerLabels(a.Router.Name, a.Issues, nil)
+			dto.RemediationSnippet = app.FormatDockerLabels(a.Router, a.Issues)
 		}
 		for _, pv := range a.PolicyViolations {
 			missing := make([]string, len(pv.Missing))

@@ -8,15 +8,9 @@ import (
 )
 
 // FormatDockerLabels returns a copy-pasteable Docker Compose labels block.
-// If AI remediation strings are provided they are used directly;
-// otherwise standard labels are generated from the heuristic issues.
-func FormatDockerLabels(routerName string, issues []domain.SecurityIssue, aiRemediation []string) string {
-	var lines []string
-	if len(aiRemediation) > 0 {
-		lines = aiRemediation
-	} else {
-		lines = standardLabels(routerName, issues)
-	}
+// The labels fix the heuristic issues and keep the middlewares the router already has.
+func FormatDockerLabels(router domain.Router, issues []domain.SecurityIssue) string {
+	lines := standardLabels(router, issues)
 	if len(lines) == 0 {
 		return ""
 	}
@@ -24,19 +18,14 @@ func FormatDockerLabels(routerName string, issues []domain.SecurityIssue, aiReme
 	var sb strings.Builder
 	sb.WriteString("labels:\n")
 	for _, l := range lines {
-		l = strings.Trim(l, `"'`) // normalise — AI sometimes wraps in quotes
 		fmt.Fprintf(&sb, "  - \"%s\"\n", l)
 	}
 	return sb.String()
 }
 
-// standardLabels generates Traefik label suggestions from heuristic SecurityIssues
-// when the AI analyst is not available or did not produce remediation for this router.
-func standardLabels(routerName string, issues []domain.SecurityIssue) []string {
-	base := routerName
-	if idx := strings.Index(routerName, "@"); idx > 0 {
-		base = routerName[:idx]
-	}
+// standardLabels generates Traefik label suggestions from heuristic SecurityIssues.
+func standardLabels(router domain.Router, issues []domain.SecurityIssue) []string {
+	base, _, _ := strings.Cut(router.Name, "@")
 
 	var mwNames []string
 	var extraLabels []string
@@ -69,6 +58,6 @@ func standardLabels(routerName string, issues []domain.SecurityIssue) []string {
 		return nil
 	}
 
-	header := fmt.Sprintf("traefik.http.routers.%s.middlewares=%s", base, strings.Join(mwNames, ","))
+	header := fmt.Sprintf("traefik.http.routers.%s.middlewares=%s", base, strings.Join(router.MiddlewaresWith(mwNames), ","))
 	return append([]string{header}, extraLabels...)
 }

@@ -3,6 +3,7 @@ package llm
 import (
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -87,12 +88,16 @@ func (a *VLLMAnalyst) Analyze(report domain.AuditReport, snapshot domain.Network
 		GeneratedAt:      time.Now().UTC(),
 	}
 
+	routers := make(map[string]domain.Router, len(report.RouterAudits))
+	for _, ra := range report.RouterAudits {
+		routers[ra.Router.Name] = ra.Router
+	}
 	for name, ri := range dto.RouterInsights {
 		insights.RouterInsights[name] = domain.RouterInsight{
 			Analysis:      ri.Analysis,
 			AttackSurface: ri.AttackSurface,
 			Severity:      ri.Severity,
-			Remediation:   ri.Remediation,
+			Remediation:   keepMiddlewares(routers[name], ri.Remediation),
 		}
 	}
 	for _, s := range dto.ShadowAPIs {
@@ -122,6 +127,23 @@ func (a *VLLMAnalyst) Analyze(report domain.AuditReport, snapshot domain.Network
 	report.RouterAudits = enriched
 	report.AIInsights = insights
 	return report, nil
+}
+
+// middlewaresLabel splits a "traefik.http.routers.<name>.middlewares=<list>" label.
+var middlewaresLabel = regexp.MustCompile(`(?i)^(.*traefik\.http\.routers\.[^.=\s]+\.middlewares["']?\s*[=:]\s*)(.*)$`)
+
+// keepMiddlewares rewrites the suggested router labels so that they keep the middlewares
+// router already has: the model may suggest only the new ones, which would drop the rest.
+func keepMiddlewares(router domain.Router, remediation []string) []string {
+	out := make([]string, len(remediation))
+	for i, line := range remediation {
+		out[i] = line
+		if m := middlewaresLabel.FindStringSubmatch(strings.Trim(line, "\"' ")); m != nil {
+			added := strings.Split(strings.Trim(m[2], "\"' "), ",")
+			out[i] = m[1] + strings.Join(router.MiddlewaresWith(added), ",")
+		}
+	}
+	return out
 }
 
 // confirmedSuspect returns ip only when it is one of the suspects given to the model.

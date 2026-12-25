@@ -47,7 +47,7 @@ func ToRouterResults(report domain.AuditReport) []storage.RouterResult {
 			Score:              ra.Score,
 			Severity:           severity,
 			AIReasoning:        ra.AIReasoning,
-			RemediationSnippet: FormatDockerLabels(ra.Router.Name, ra.Issues, nil),
+			RemediationSnippet: FormatDockerLabels(ra.Router, ra.Issues),
 			IssueCodes:         storage.IssueCodesCSV(codes),
 		})
 	}
