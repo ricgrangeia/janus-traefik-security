@@ -16,7 +16,6 @@ type VLLMAnalyst struct {
 	env              string
 	knownMiddlewares []string
 	protectedIPs     func() []string // optional: returns immune IPs at analysis time
-	suspects         func() []domain.SuspectIP // optional: attackers seen in the access log
 }
 
 // NewAnalyst creates a VLLMAnalyst backed by the given Client.
@@ -40,13 +39,6 @@ func (a *VLLMAnalyst) WithProtectedIPs(fn func() []string) *VLLMAnalyst {
 	return a
 }
 
-// WithSuspects attaches a function that returns the IPs the access log shows misbehaving.
-// They are the only addresses the model may name as suspected_ip.
-func (a *VLLMAnalyst) WithSuspects(fn func() []domain.SuspectIP) *VLLMAnalyst {
-	a.suspects = fn
-	return a
-}
-
 // Analyze sends the full audit context to the vLLM model, parses the structured
 // JSON response, and returns an enriched AuditReport.
 // If the model is unreachable or returns unparseable output the original report
@@ -58,11 +50,7 @@ func (a *VLLMAnalyst) Analyze(report domain.AuditReport, snapshot domain.Network
 	if a.protectedIPs != nil {
 		protected = a.protectedIPs()
 	}
-	var suspects []domain.SuspectIP
-	if a.suspects != nil {
-		suspects = a.suspects()
-	}
-	userContent := BuildContext(report, snapshot, a.env, a.knownMiddlewares, protected, suspects)
+	userContent := BuildContext(report, snapshot, a.env, a.knownMiddlewares, protected)
 	reply, usage, err := a.client.Chat(SystemPrompt, userContent)
 	if err != nil {
 		report.AIInsights = fallbackInsights(err)
@@ -111,7 +99,7 @@ func (a *VLLMAnalyst) Analyze(report domain.AuditReport, snapshot domain.Network
 			ServiceName: ag.ServiceName,
 			Assessment:  ag.Assessment,
 			Reasoning:   ag.Reasoning,
-			SuspectedIP: confirmedSuspect(ag.SuspectedIP, suspects),
+			SuspectedIP: confirmedSuspect(ag.SuspectedIP, snapshot.Suspects),
 		})
 	}
 

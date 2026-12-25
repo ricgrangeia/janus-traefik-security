@@ -80,7 +80,7 @@ type ShieldService struct {
 	history   []historyEntry           // recent block events (auto-pruned to historyKeep window)
 	adminList []string
 	cfg       BlockConfig
-	onEvent   func(domain.ShieldEvent)
+	onEvent   []func(domain.ShieldEvent)
 }
 
 // shieldState is the JSON schema for the persisted state file.
@@ -138,15 +138,15 @@ func (s *ShieldService) WithImmunity(fn func(string) bool) *ShieldService {
 }
 
 // WithEventListener registers fn to receive every block and unblock that changed the blocklist.
-// fn runs outside the lock. Set it before the Shield is used concurrently.
+// Can be called more than once. fn runs outside the lock. Set it before the Shield is used concurrently.
 func (s *ShieldService) WithEventListener(fn func(domain.ShieldEvent)) *ShieldService {
-	s.onEvent = fn
+	s.onEvent = append(s.onEvent, fn)
 	return s
 }
 
 func (s *ShieldService) emit(e domain.ShieldEvent) {
-	if s.onEvent != nil {
-		s.onEvent(e)
+	for _, fn := range s.onEvent {
+		fn(e)
 	}
 }
 
@@ -164,6 +164,15 @@ func (s *ShieldService) IsBlocked(ip string) bool {
 		return false
 	}
 	return !e.Expired(time.Now())
+}
+
+// WasBlockedAt reports whether the current block entry of ip covers the moment at. Entries
+// that expired but were not purged yet still answer for the time they were active.
+func (s *ShieldService) WasBlockedAt(ip string, at time.Time) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	e, ok := s.blocked[ip]
+	return ok && !at.Before(e.BlockedAt) && !e.Expired(at)
 }
 
 // ListBlocked returns just the IPs currently blocked. Convenience for callers

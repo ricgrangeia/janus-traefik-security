@@ -48,6 +48,9 @@ type MiddlewareDTO struct {
 	Type     string `json:"type"`
 	Status   string `json:"status"`
 	Provider string `json:"provider"`
+	Chain    *struct {
+		Middlewares []string `json:"middlewares"`
+	} `json:"chain"` // set only for type "chain"
 }
 
 // middlewareMetaFields are the keys of a middleware object that do not name its type.

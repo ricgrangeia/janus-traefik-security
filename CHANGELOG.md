@@ -6,6 +6,37 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.0] — 2026-12-25
+
+### Added
+
+- **Access tab**: every IP that reached the server, with country, operator, classification, filters and 90 days of history
+- World map of malicious accesses, and a sheet per IP with its daily history and Shield events
+- Daily Telegram digest (`JANUS_DAILY_DIGEST_AT`) and traffic spike alerts (`JANUS_SPIKE_ALERTS`, `JANUS_SPIKE_FACTOR`, `JANUS_SPIKE_MIN_REQUESTS`)
+- `JANUS_ACCESS_RETENTION_DAYS` and `TELEGRAM_API_URL` env vars
+
+### Changed
+
+- AI ban review only advises: manual blocks are permanent until a person lifts them
+- The AI audit auto-block works without Telegram, and only for IPs that the access log shows misbehaving
+
+### Fixed
+
+- Security score ignored middlewares, because `/api/rawdata` has no `type` field; it now also opens `chain` middlewares. `janus-gate` does not count as authentication
+- The "last hour" statistics of an IP kept older requests while the IP stayed active
+- Requests refused by `janus-gate` counted as errors of the blocked IP and could extend its own block. When a block ends, the statistics of the IP restart
+- The AI audit was skipped when a new attacker appeared but the affected services were the same
+- Telegram announced auto-blocks of IPs that were already blocked
+- "Copy Fix" did nothing, and its text dropped the middlewares the router already had
+- Documentation and dashboard named a middleware (`janus-shield`) and a file (`blocklist.yaml`) that do not exist
+
+### Security
+
+- Login throttle could be bypassed by changing `X-Forwarded-For`; the header is only trusted when it comes from Traefik
+- A blocked IP could pass `/auth` by prepending a forged `X-Forwarded-For` entry
+
+---
+
 ## [1.0.0] — 2026-04-20
 
 ### Added — Stage 10: Dashboard Authentication (1.0 milestone)

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -57,6 +59,7 @@ type analyzerEntry struct {
 	RequestPath      string `json:"RequestPath"`
 	RequestMethod    string `json:"RequestMethod"`
 	RouterName       string `json:"RouterName"`
+	ServiceName      string `json:"ServiceName"` // empty when a middleware answered
 	StartUTC         string `json:"StartUTC"`
 	Time             string `json:"time"`
 	UserAgent        string `json:"request_User-Agent"`
@@ -64,6 +67,7 @@ type analyzerEntry struct {
 
 const (
 	retentionPeriod          = time.Hour
+	bucketSize               = 5 * time.Minute // granularity of the sliding window
 	maxErrorSamplesPerIP     = 50   // ring-buffer cap
 	maxPathsPerIP            = 64   // bounded map cap — new keys ignored past this
 	maxUserAgentsPerIP       = 16
@@ -79,9 +83,12 @@ type parsedRequest struct {
 	router string
 	ua     string
 	ts     time.Time
+
+	noService bool // answered by a middleware, never reached the application
 }
 
-type ipCounter struct {
+// trafficBucket holds the requests of one IP during one bucketSize slot.
+type trafficBucket struct {
 	total      int
 	count2xx   int
 	count4xx   int
@@ -90,9 +97,110 @@ type ipCounter struct {
 	paths      map[string]int
 	statuses   map[int]int
 	userAgents map[string]int
-	lastSeen   time.Time
-	errors     []ErrorSample // bounded ring of recent 4xx/5xx
 }
+
+func newTrafficBucket() *trafficBucket {
+	return &trafficBucket{
+		routers:    make(map[string]int),
+		paths:      make(map[string]int),
+		statuses:   make(map[int]int),
+		userAgents: make(map[string]int),
+	}
+}
+
+func (b *trafficBucket) add(r parsedRequest) {
+	b.total++
+	switch domain.ClassifyStatus(r.status) {
+	case domain.Status2xx:
+		b.count2xx++
+	case domain.Status4xx:
+		b.count4xx++
+	case domain.Status5xx:
+		b.count5xx++
+	}
+	if r.router != "" {
+		b.routers[r.router]++
+	}
+	if r.path != "" {
+		if _, exists := b.paths[r.path]; exists || len(b.paths) < maxPathsPerIP {
+			b.paths[r.path]++
+		}
+	}
+	if r.status > 0 {
+		b.statuses[r.status]++
+	}
+	if r.ua != "" {
+		ua := domain.TruncateUserAgent(r.ua)
+		if _, exists := b.userAgents[ua]; exists || len(b.userAgents) < maxUserAgentsPerIP {
+			b.userAgents[ua]++
+		}
+	}
+}
+
+func (b *trafficBucket) merge(o *trafficBucket) {
+	b.total += o.total
+	b.count2xx += o.count2xx
+	b.count4xx += o.count4xx
+	b.count5xx += o.count5xx
+	addCounts(b.routers, o.routers)
+	addCounts(b.paths, o.paths)
+	addCounts(b.statuses, o.statuses)
+	addCounts(b.userAgents, o.userAgents)
+}
+
+func addCounts[K comparable](dst, src map[K]int) {
+	for k, n := range src {
+		dst[k] += n
+	}
+}
+
+// ipCounter keeps the traffic of one IP split by time slot, so old requests leave the
+// window even while the IP stays active.
+type ipCounter struct {
+	buckets  map[int64]*trafficBucket // slot number (Unix time / bucketSize) → traffic
+	lastSeen time.Time
+	errors   []ErrorSample // bounded ring of recent 4xx/5xx
+}
+
+func (c *ipCounter) add(r parsedRequest) {
+	slot := bucketSlot(r.ts)
+	b := c.buckets[slot]
+	if b == nil {
+		b = newTrafficBucket()
+		c.buckets[slot] = b
+	}
+	b.add(r)
+	if r.ts.After(c.lastSeen) {
+		c.lastSeen = r.ts
+	}
+	if r.status >= 400 {
+		c.errors = append(c.errors, ErrorSample{Status: r.status, Method: r.method, Path: r.path, Time: r.ts})
+		if len(c.errors) > maxErrorSamplesPerIP {
+			c.errors = c.errors[len(c.errors)-maxErrorSamplesPerIP:]
+		}
+	}
+}
+
+// dropBefore forgets everything older than cutoff, to the precision of one slot.
+func (c *ipCounter) dropBefore(cutoff time.Time) {
+	oldest := bucketSlot(cutoff)
+	for slot := range c.buckets {
+		if slot < oldest {
+			delete(c.buckets, slot)
+		}
+	}
+	c.errors = slices.DeleteFunc(c.errors, func(e ErrorSample) bool { return e.Time.Before(cutoff) })
+}
+
+func (c *ipCounter) window() *trafficBucket {
+	total := newTrafficBucket()
+	for _, b := range c.buckets {
+		total.merge(b)
+	}
+	return total
+}
+
+func bucketSlot(t time.Time) int64 { return t.Unix() / int64(bucketSize/time.Second) }
 
 // TrafficAnalyzer reads the full Traefik access log to build IP traffic statistics
 // over a sliding retention window (default: last 1 hour). Safe for concurrent use.
@@ -104,7 +212,10 @@ type TrafficAnalyzer struct {
 	counts map[string]*ipCounter
 	offset int64
 
-	onCycle func([]domain.IPDayTraffic)
+	forgotten map[string]time.Time // IP → requests up to this moment do not count
+
+	onCycle    func([]domain.IPDayTraffic)
+	wasBlocked func(ip string, at time.Time) bool
 }
 
 // NewTrafficAnalyzer returns an analyzer for the JSON access log at path.
@@ -113,6 +224,7 @@ func NewTrafficAnalyzer(path string, interval time.Duration) *TrafficAnalyzer {
 		path:     path,
 		interval: interval,
 		counts:   make(map[string]*ipCounter),
+		forgotten: make(map[string]time.Time),
 	}
 }
 
@@ -120,6 +232,28 @@ func NewTrafficAnalyzer(path string, interval time.Duration) *TrafficAnalyzer {
 func (a *TrafficAnalyzer) WithCycleListener(fn func([]domain.IPDayTraffic)) *TrafficAnalyzer {
 	a.onCycle = fn
 	return a
+}
+
+// WithBlockedCheck registers fn to tell whether the Shield was blocking an IP at a given
+// moment. The refusals of the Janus gate are then left out of the statistics: they say
+// nothing about the IP and would keep extending its own block.
+func (a *TrafficAnalyzer) WithBlockedCheck(fn func(ip string, at time.Time) bool) *TrafficAnalyzer {
+	a.wasBlocked = fn
+	return a
+}
+
+// Forget restarts the statistics of ip, ignoring its requests up to at. Used when a block
+// ends, so that the traffic already punished does not cause a new block.
+func (a *TrafficAnalyzer) Forget(ip string, at time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.counts, ip)
+	a.forgotten[ip] = at
+}
+
+// isGateRefusal reports whether r was refused by the Janus gate.
+func (a *TrafficAnalyzer) isGateRefusal(r parsedRequest) bool {
+	return a.wasBlocked != nil && r.noService && r.status == http.StatusForbidden && a.wasBlocked(r.ip, r.ts)
 }
 
 // Run starts the polling loop. Blocks until ctx is cancelled.
@@ -170,12 +304,13 @@ func (a *TrafficAnalyzer) StatsForIP(ip string) (IPStats, bool) {
 }
 
 func statsFromCounter(ip string, c *ipCounter) IPStats {
+	w := c.window()
 	er := 0.0
-	if c.total > 0 {
-		er = float64(c.count4xx+c.count5xx) / float64(c.total)
+	if w.total > 0 {
+		er = float64(w.count4xx+w.count5xx) / float64(w.total)
 	}
 	topRouter, maxH := "", 0
-	for r, h := range c.routers {
+	for r, h := range w.routers {
 		if h > maxH {
 			maxH = h
 			topRouter = r
@@ -183,15 +318,15 @@ func statsFromCounter(ip string, c *ipCounter) IPStats {
 	}
 	return IPStats{
 		IP:            ip,
-		Total:         c.total,
-		Count2xx:      c.count2xx,
-		Count4xx:      c.count4xx,
-		Count5xx:      c.count5xx,
+		Total:         w.total,
+		Count2xx:      w.count2xx,
+		Count4xx:      w.count4xx,
+		Count5xx:      w.count5xx,
 		ErrorRate:     er,
 		TopRouter:     topRouter,
-		TopPaths:      topNStringMap(c.paths, 3),
-		TopStatuses:   topNIntMap(c.statuses, 3),
-		TopUserAgents: topNStringMap(c.userAgents, 2),
+		TopPaths:      topNStringMap(w.paths, 3),
+		TopStatuses:   topNIntMap(w.statuses, 3),
+		TopUserAgents: topNStringMap(w.userAgents, 2),
 		LastSeen:      c.lastSeen,
 	}
 }
@@ -248,7 +383,8 @@ func (a *TrafficAnalyzer) RecentErrors(ip string, n int) ([]ErrorSample, int, in
 	}
 	out := make([]ErrorSample, len(samples))
 	copy(out, samples)
-	return out, c.count4xx, c.count5xx
+	w := c.window()
+	return out, w.count4xx, w.count5xx
 }
 
 func (a *TrafficAnalyzer) poll() {
@@ -304,58 +440,33 @@ func (a *TrafficAnalyzer) poll() {
 			continue
 		}
 		ts := parseTime(e.StartUTC, e.Time)
-		updates = append(updates, parsedRequest{ip, e.DownstreamStatus, e.RequestMethod, e.RequestPath, e.RouterName, e.UserAgent, ts})
+		updates = append(updates, parsedRequest{
+			ip: ip, status: e.DownstreamStatus, method: e.RequestMethod, path: e.RequestPath,
+			router: e.RouterName, ua: e.UserAgent, ts: ts, noService: e.ServiceName == "",
+		})
 	}
 
+	// Checked before taking the lock: the Shield calls Forget and has a lock of its own.
+	counted := make([]parsedRequest, 0, len(updates))
+	for _, u := range updates {
+		if !a.isGateRefusal(u) {
+			counted = append(counted, u)
+		}
+	}
+
+	cutoff := time.Now().UTC().Add(-retentionPeriod)
 	a.mu.Lock()
 	a.offset = newOffset
-	for _, u := range updates {
+	for _, u := range counted {
+		if u.ts.Before(cutoff) || !u.ts.After(a.forgotten[u.ip]) {
+			continue
+		}
 		c := a.counts[u.ip]
 		if c == nil {
-			c = &ipCounter{
-				routers:    make(map[string]int),
-				paths:      make(map[string]int),
-				statuses:   make(map[int]int),
-				userAgents: make(map[string]int),
-			}
+			c = &ipCounter{buckets: make(map[int64]*trafficBucket)}
 			a.counts[u.ip] = c
 		}
-		c.total++
-		switch domain.ClassifyStatus(u.status) {
-		case domain.Status2xx:
-			c.count2xx++
-		case domain.Status4xx:
-			c.count4xx++
-		case domain.Status5xx:
-			c.count5xx++
-		}
-		if u.router != "" {
-			c.routers[u.router]++
-		}
-		if u.path != "" {
-			if _, exists := c.paths[u.path]; exists || len(c.paths) < maxPathsPerIP {
-				c.paths[u.path]++
-			}
-		}
-		if u.status > 0 {
-			c.statuses[u.status]++
-		}
-		if u.ua != "" {
-			ua := domain.TruncateUserAgent(u.ua)
-			if _, exists := c.userAgents[ua]; exists || len(c.userAgents) < maxUserAgentsPerIP {
-				c.userAgents[ua]++
-			}
-		}
-		if u.ts.After(c.lastSeen) {
-			c.lastSeen = u.ts
-		}
-		if u.status >= 400 {
-			sample := ErrorSample{Status: u.status, Method: u.method, Path: u.path, Time: u.ts}
-			c.errors = append(c.errors, sample)
-			if len(c.errors) > maxErrorSamplesPerIP {
-				c.errors = c.errors[len(c.errors)-maxErrorSamplesPerIP:]
-			}
-		}
+		c.add(u)
 	}
 	a.mu.Unlock()
 
@@ -394,6 +505,13 @@ func (a *TrafficAnalyzer) purgeOld() {
 	for ip, c := range a.counts {
 		if c.lastSeen.Before(cutoff) {
 			delete(a.counts, ip)
+			continue
+		}
+		c.dropBefore(cutoff)
+	}
+	for ip, at := range a.forgotten {
+		if at.Before(cutoff) {
+			delete(a.forgotten, ip)
 		}
 	}
 	if len(a.counts) > analyzerMaxTrackedIPs {

@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // MiddlewareType is a value object identifying the security category of a middleware.
 // The infrastructure mapper is responsible for translating Traefik's raw type
 // strings (e.g. "basicauth") into these domain-level constants.
@@ -22,5 +24,11 @@ const GateMiddlewareName = "janus-gate"
 type MiddlewareDescriptor struct {
 	Name     string
 	Type     MiddlewareType
+	Members  []MiddlewareType // for a chain: the types of the middlewares inside it
 	Provider string
+}
+
+// Provides reports whether the middleware, or any member of a chain, is of type t.
+func (m MiddlewareDescriptor) Provides(t MiddlewareType) bool {
+	return m.Type == t || slices.Contains(m.Members, t)
 }

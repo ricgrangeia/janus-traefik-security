@@ -8,6 +8,7 @@ type NetworkSnapshot struct {
 	Middlewares map[string]MiddlewareDescriptor // keyed by "name@provider" or "name"
 	PulseAlerts []PulseAlert                   // pre-computed by the pulse monitor
 	TraefikOK   bool
+	Suspects    []SuspectIP // attackers seen in the access log; the only IPs the AI may accuse
 }
 
 // HasMiddlewareType returns true when the given router has at least one
@@ -16,7 +17,7 @@ type NetworkSnapshot struct {
 // this method handles both cases.
 func (s NetworkSnapshot) HasMiddlewareType(r Router, t MiddlewareType) bool {
 	for _, ref := range r.Middlewares {
-		if mw, ok := s.resolveMiddleware(ref); ok && mw.Type == t {
+		if mw, ok := s.resolveMiddleware(ref); ok && mw.Provides(t) {
 			return true
 		}
 	}

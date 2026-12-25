@@ -137,7 +137,7 @@ type promptPayload struct {
 
 type middlewareRef struct {
 	Name string `json:"name"`
-	Type string `json:"type,omitempty"`
+	Type string `json:"type,omitempty"` // comma-separated for a chain
 }
 
 // BuildContext serialises the audit into a slim JSON payload for the LLM.
@@ -149,7 +149,6 @@ func BuildContext(
 	env string,
 	knownMiddlewares []string,
 	protectedIPs []string,
-	suspects []domain.SuspectIP,
 ) string {
 	payload := buildPromptPayload(report, snapshot)
 	jsonBytes, _ := json.Marshal(payload) // compact, no indent
@@ -166,10 +165,10 @@ func BuildContext(
 	}
 
 	suspectSection := ""
-	if len(suspects) > 0 {
+	if len(snapshot.Suspects) > 0 {
 		var b strings.Builder
 		b.WriteString("\nSuspect IPs (from the access log, last hour):\n")
-		for _, s := range suspects {
+		for _, s := range snapshot.Suspects {
 			fmt.Fprintf(&b, "- %s: %d requests, %.0f%% errors, mostly on %s\n", s.IP, s.Hits, s.ErrorRate*100, s.TopRouter)
 		}
 		suspectSection = b.String()
@@ -269,7 +268,7 @@ func buildPromptPayload(report domain.AuditReport, snapshot domain.NetworkSnapsh
 
 	mws := make([]middlewareRef, 0, len(snapshot.Middlewares))
 	for name, mw := range snapshot.Middlewares {
-		mws = append(mws, middlewareRef{Name: name, Type: string(mw.Type)})
+		mws = append(mws, middlewareRef{Name: name, Type: middlewareTypes(mw)})
 	}
 	sort.Slice(mws, func(i, j int) bool { return mws[i].Name < mws[j].Name })
 
@@ -285,6 +284,17 @@ func buildPromptPayload(report domain.AuditReport, snapshot domain.NetworkSnapsh
 		Middlewares:  mws,
 		PulseAlerts:  pulses,
 	}
+}
+
+func middlewareTypes(mw domain.MiddlewareDescriptor) string {
+	if len(mw.Members) == 0 {
+		return string(mw.Type)
+	}
+	types := make([]string, len(mw.Members))
+	for i, t := range mw.Members {
+		types[i] = string(t)
+	}
+	return strings.Join(types, ",")
 }
 
 // ParseResponse converts the model's raw JSON reply into the internal DTO.

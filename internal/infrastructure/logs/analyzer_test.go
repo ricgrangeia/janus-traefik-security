@@ -109,3 +109,85 @@ func TestPollNotifiesCycleListener(t *testing.T) {
 		t.Errorf("StatsForIP = %+v", s)
 	}
 }
+
+// analyzerWithLog returns an analyzer past its cold start and a function that logs a
+// request of 1.2.3.4 as Traefik would. An empty service means a middleware answered.
+func analyzerWithLog(t *testing.T) (*TrafficAnalyzer, func(at time.Time, status int, service string)) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "access.log")
+	if err := os.WriteFile(path, []byte("\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := NewTrafficAnalyzer(path, time.Minute)
+	a.poll()
+	return a, func(at time.Time, status int, service string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := json.NewEncoder(f).Encode(analyzerEntry{
+			ClientAddr: "1.2.3.4:5555", DownstreamStatus: status, ServiceName: service,
+			StartUTC: at.Format(time.RFC3339Nano),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestWindowSlidesWhileIPStaysActive(t *testing.T) {
+	a, _ := analyzerWithLog(t)
+	now := time.Now().UTC()
+	c := &ipCounter{buckets: map[int64]*trafficBucket{}}
+	for range 100 {
+		c.add(parsedRequest{status: 404, ts: now.Add(-5 * time.Hour)})
+	}
+	for range 10 {
+		c.add(parsedRequest{status: 200, ts: now})
+	}
+	a.counts["1.2.3.4"] = c
+	a.purgeOld()
+
+	s, _ := a.StatsForIP("1.2.3.4")
+	if s.Total != 10 || s.ErrorRate != 0 {
+		t.Errorf("total = %d, error rate = %.2f; want only the 10 recent requests", s.Total, s.ErrorRate)
+	}
+	if errs, n4xx, _ := a.RecentErrors("1.2.3.4", 50); len(errs) != 0 || n4xx != 0 {
+		t.Errorf("old errors still listed: %d samples, %d 4xx", len(errs), n4xx)
+	}
+}
+
+func TestGateRefusalsDoNotCount(t *testing.T) {
+	a, log := analyzerWithLog(t)
+	now := time.Now().UTC()
+	blockedAt := now.Add(-time.Minute)
+	a.WithBlockedCheck(func(_ string, at time.Time) bool { return !at.Before(blockedAt) })
+
+	log(now.Add(-2*time.Minute), 403, "") // before the block: another middleware refused it
+	log(now, 403, "")                     // the gate
+	log(now, 403, "app@docker")           // the application itself
+	log(now, 401, "")                     // another middleware
+	a.poll()
+
+	if s, _ := a.StatsForIP("1.2.3.4"); s.Total != 3 || s.Count4xx != 3 {
+		t.Errorf("total = %d, 4xx = %d; want 3 with only the gate refusal left out", s.Total, s.Count4xx)
+	}
+}
+
+func TestForgetRestartsStatistics(t *testing.T) {
+	a, log := analyzerWithLog(t)
+	now := time.Now().UTC()
+	log(now.Add(-10*time.Minute), 404, "app@docker")
+	a.poll()
+	a.Forget("1.2.3.4", now.Add(-time.Minute))
+	if _, ok := a.StatsForIP("1.2.3.4"); ok {
+		t.Fatal("statistics kept after Forget")
+	}
+	log(now.Add(-2*time.Minute), 403, "") // read late, but belongs to the ended block
+	log(now, 404, "app@docker")
+	a.poll()
+	if s, _ := a.StatsForIP("1.2.3.4"); s.Total != 1 {
+		t.Errorf("total = %d, want only the request made after the block ended", s.Total)
+	}
+}

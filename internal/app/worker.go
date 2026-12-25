@@ -59,12 +59,14 @@ type AIAuditWorker struct {
 	store             storage.Store
 	shield            *firewall.ShieldService
 	enrichIP          IPEnricher
+	findSuspects      func() []domain.SuspectIP // nil = no access log, so the AI cannot accuse anyone
 	threatSeverityMin int // send the Telegram alert when AI severity >= this value
 	autoBlockMin      int // auto-block when bot_scan severity >= this value (default 10)
 
 	mu          sync.RWMutex
 	latest      *domain.AIInsights // nil until first successful AI run
 	lastCtxHash string             // last input hash sent to the LLM
+	lastSuspects []domain.SuspectIP // suspects of the last completed analysis
 }
 
 // NewAIAuditWorker creates a worker. tracePath is the JSONL trace file path
@@ -104,6 +106,12 @@ func (w *AIAuditWorker) WithNotifier(n *telegram.Notifier, severityMin int) *AIA
 // Accepts any Store — JSON Repository or SQLiteRepository both qualify.
 func (w *AIAuditWorker) WithStorage(s storage.Store) *AIAuditWorker {
 	w.store = s
+	return w
+}
+
+// WithSuspects attaches the lookup of IPs that the access log shows misbehaving.
+func (w *AIAuditWorker) WithSuspects(fn func() []domain.SuspectIP) *AIAuditWorker {
+	w.findSuspects = fn
 	return w
 }
 
@@ -179,17 +187,22 @@ func (w *AIAuditWorker) runOnce() {
 	}
 
 	snapshot := traefikinfra.ToSnapshot(raw, pulseAlerts, true)
+	if w.findSuspects != nil {
+		snapshot.Suspects = w.findSuspects()
+	}
 	report := w.auditor.Audit(snapshot)
 	report.GeneratedAt = time.Now().UTC()
 
 	// Skip the LLM call when config + alert set hasn't changed since last cycle —
-	// saves tokens during stable periods. Always run the first cycle.
+	// saves tokens during stable periods. Always run the first cycle. A suspect the last
+	// analysis did not see is a change; one that left is not.
 	ctxHash := llm.ContextHash(report, snapshot)
 	w.mu.RLock()
 	prevHash := w.lastCtxHash
 	prevInsights := w.latest
+	prevSuspects := w.lastSuspects
 	w.mu.RUnlock()
-	if prevHash != "" && prevHash == ctxHash && prevInsights != nil {
+	if prevHash != "" && prevHash == ctxHash && prevInsights != nil && !hasNewSuspect(prevSuspects, snapshot.Suspects) {
 		slog.Info("AI audit skipped — no config or alert change", "elapsed_ms", time.Since(start).Milliseconds())
 		refreshed := *prevInsights
 		refreshed.GeneratedAt = time.Now().UTC()
@@ -233,6 +246,7 @@ func (w *AIAuditWorker) runOnce() {
 	w.mu.Lock()
 	w.latest = ai
 	w.lastCtxHash = ctxHash
+	w.lastSuspects = snapshot.Suspects
 	w.mu.Unlock()
 }
 
@@ -297,7 +311,8 @@ func (w *AIAuditWorker) fireThreatAlerts(ai *domain.AIInsights) {
 		// alerts are sent to Telegram. Re-enable here if a noisier feed is wanted.
 
 		// SuspectedIP is only set when the access log backs it (see VLLMAnalyst).
-		if alert.SuspectedIP != "" {
+		// An IP already blocked is skipped, or a block that did not happen would be announced.
+		if alert.SuspectedIP != "" && !w.shield.IsBlocked(alert.SuspectedIP) {
 			durationMin, offense, err := w.shield.BlockIPAuto(alert.SuspectedIP)
 			if err != nil {
 				slog.Warn("Shield: auto-block failed", "ip", alert.SuspectedIP, "err", err)

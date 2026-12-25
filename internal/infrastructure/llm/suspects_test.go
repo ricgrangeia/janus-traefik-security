@@ -25,10 +25,10 @@ func TestAnalyzeDiscardsInventedIP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	analyst := NewAnalyst(NewClient(srv.URL, "m", ""), "test", nil).WithSuspects(func() []domain.SuspectIP {
-		return []domain.SuspectIP{{IP: "198.51.100.1", Hits: 50, ErrorRate: 0.9, TopRouter: "b@docker"}}
-	})
-	report, err := analyst.Analyze(domain.AuditReport{}, domain.NetworkSnapshot{})
+	analyst := NewAnalyst(NewClient(srv.URL, "m", ""), "test", nil)
+	snapshot := domain.NetworkSnapshot{Suspects: []domain.SuspectIP{{IP: "198.51.100.1", Hits: 50, ErrorRate: 0.9, TopRouter: "b@docker"},
+	}}
+	report, err := analyst.Analyze(domain.AuditReport{}, snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}

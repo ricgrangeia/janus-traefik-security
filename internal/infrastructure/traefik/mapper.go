@@ -1,6 +1,7 @@
 package traefik
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/janus-project/janus/domain"
@@ -58,19 +59,66 @@ func mapMiddlewares(raw map[string]MiddlewareDTO) map[string]domain.MiddlewareDe
 		out[name] = domain.MiddlewareDescriptor{
 			Name:     name,
 			Type:     middlewareTypeOf(name, m),
+			Members:  chainMembers(name, raw),
 			Provider: m.Provider,
 		}
 	}
 	return out
 }
 
+// chainMembers returns the known types inside a chain, or nil for any other middleware.
+func chainMembers(name string, all map[string]MiddlewareDTO) []domain.MiddlewareType {
+	if all[name].Chain == nil {
+		return nil
+	}
+	var types []domain.MiddlewareType
+	leaves, _ := expandChains([]string{name}, all)
+	for leaf, m := range leaves {
+		if t := middlewareTypeOf(leaf, m); t != domain.MiddlewareUnknown && !slices.Contains(types, t) {
+			types = append(types, t)
+		}
+	}
+	slices.Sort(types) // map order is random and the AI context hash must be stable
+	return types
+}
+
+// expandChains resolves refs to middlewares, replacing each chain by its members at any
+// depth. complete is false when some reference does not exist.
+func expandChains(refs []string, all map[string]MiddlewareDTO) (leaves map[string]MiddlewareDTO, complete bool) {
+	leaves, complete = map[string]MiddlewareDTO{}, true
+	seen := map[string]bool{} // guards against chains that include themselves
+	pending := slices.Clone(refs)
+	for len(pending) > 0 {
+		ref := pending[0]
+		pending = pending[1:]
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		m, ok := resolveDTO(ref, all)
+		switch {
+		case !ok:
+			complete = false
+		case m.Chain != nil:
+			pending = append(pending, m.Chain.Middlewares...)
+		default:
+			leaves[ref] = m
+		}
+	}
+	return leaves, complete
+}
+
 // middlewareTypeOf maps a middleware to its security category. The Janus gate is a
 // forwardAuth but only checks the IP blocklist, so it must not count as authentication.
 func middlewareTypeOf(name string, m MiddlewareDTO) domain.MiddlewareType {
-	if strings.SplitN(name, "@", 2)[0] == domain.GateMiddlewareName {
+	if isGate(name) {
 		return domain.MiddlewareUnknown
 	}
 	return mapMiddlewareType(m.Type)
+}
+
+func isGate(name string) bool {
+	return strings.SplitN(name, "@", 2)[0] == domain.GateMiddlewareName
 }
 
 // mapMiddlewareType resolves Traefik's raw type string to a domain MiddlewareType.
@@ -89,18 +137,26 @@ func mapMiddlewareType(rawType string) domain.MiddlewareType {
 }
 
 // isRedirectOnlyRouter returns true when every middleware on the router is a
-// redirectscheme — meaning its sole purpose is HTTP→HTTPS redirection.
+// redirectscheme (the Janus gate aside) — meaning its sole purpose is HTTP→HTTPS redirection.
 func isRedirectOnlyRouter(r RouterDTO, middlewares map[string]MiddlewareDTO) bool {
 	if len(r.Middlewares) == 0 {
 		return false
 	}
-	for _, ref := range r.Middlewares {
-		mw, ok := resolveDTO(ref, middlewares)
-		if !ok || strings.ToLower(mw.Type) != "redirectscheme" {
+	leaves, complete := expandChains(r.Middlewares, middlewares)
+	if !complete || len(leaves) == 0 {
+		return false
+	}
+	redirects := 0
+	for ref, mw := range leaves {
+		if isGate(ref) {
+			continue // the gate may apply to a whole entrypoint, redirects included
+		}
+		if strings.ToLower(mw.Type) != "redirectscheme" {
 			return false
 		}
+		redirects++
 	}
-	return true
+	return redirects > 0
 }
 
 func hasSecureEntrypoint(eps []string) bool {

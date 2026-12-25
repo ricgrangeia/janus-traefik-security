@@ -175,3 +175,18 @@ func TestPurgeExpiredEmitsExpiryEvent(t *testing.T) {
 	}
 	assertEvents(t, *events, domain.ShieldEvent{IP: "7.7.7.7", Action: domain.ShieldActionUnblock, Origin: domain.ShieldOriginExpiry})
 }
+
+func TestWasBlockedAt(t *testing.T) {
+	dir := t.TempDir()
+	s := NewShieldService(filepath.Join(dir, "mw.yaml"), filepath.Join(dir, "state.json"), "http://janus:9090")
+	if _, _, err := s.BlockIPAuto("5.6.7.8"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if !s.WasBlockedAt("5.6.7.8", now) {
+		t.Error("not blocked now")
+	}
+	if s.WasBlockedAt("5.6.7.8", now.Add(-time.Hour)) || s.WasBlockedAt("5.6.7.8", now.Add(time.Hour)) || s.WasBlockedAt("5.6.7.9", now) {
+		t.Error("reported as blocked outside the block")
+	}
+}

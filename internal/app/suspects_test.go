@@ -1,12 +1,18 @@
 package app
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/janus-project/janus/domain"
 	"github.com/janus-project/janus/internal/infrastructure/firewall"
 	"github.com/janus-project/janus/internal/infrastructure/logs"
+	"github.com/janus-project/janus/internal/infrastructure/telegram"
+	traefikinfra "github.com/janus-project/janus/internal/infrastructure/traefik"
+	"github.com/janus-project/janus/internal/security"
 )
 
 func TestFindSuspects(t *testing.T) {
@@ -48,5 +54,74 @@ func TestAuditAutoBlockWithoutTelegram(t *testing.T) {
 	}
 	if shield.IsBlocked("198.51.100.2") {
 		t.Error("only bot_scan alerts may block")
+	}
+}
+
+func TestAuditDoesNotAnnounceExistingBlock(t *testing.T) {
+	shield := newTestShield(t)
+	if err := shield.BlockIP("198.51.100.1"); err != nil {
+		t.Fatal(err)
+	}
+	notifier := &fakeThreatNotifier{}
+	w := (&AIAuditWorker{threatSeverityMin: 8, notifier: notifier}).WithShield(shield, 10)
+	w.fireThreatAlerts(&domain.AIInsights{Severity: 10, AggressivityAlerts: []domain.AggressivityAlert{
+		{Assessment: "bot_scan", SuspectedIP: "198.51.100.1"},
+		{Assessment: "bot_scan", SuspectedIP: "198.51.100.2"},
+		{Assessment: "bot_scan", SuspectedIP: "198.51.100.2"},
+	}})
+	if len(notifier.blocked) != 1 || notifier.blocked[0] != "198.51.100.2" {
+		t.Errorf("announced = %v, want only the one new block", notifier.blocked)
+	}
+}
+
+type fakeThreatNotifier struct{ blocked []string }
+
+func (f *fakeThreatNotifier) Enabled() bool                                { return true }
+func (f *fakeThreatNotifier) SendThreatAlert(_, _, _, _ string) error      { return nil }
+func (f *fakeThreatNotifier) SendUnblockAlert(telegram.UnblockAlert) error { return nil }
+func (f *fakeThreatNotifier) SendAutoBlockAlert(a telegram.AutoBlockAlert) error {
+	f.blocked = append(f.blocked, a.IP)
+	return nil
+}
+
+// countingAnalyst counts the AI calls.
+type countingAnalyst struct{ calls int }
+
+func (c *countingAnalyst) Analyze(r domain.AuditReport, _ domain.NetworkSnapshot) (domain.AuditReport, error) {
+	c.calls++
+	r.AIInsights = &domain.AIInsights{}
+	return r, nil
+}
+
+func TestNewSuspectTriggersAnalysis(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+
+	var suspects []domain.SuspectIP
+	analyst := &countingAnalyst{}
+	w := NewAIAuditWorker(traefikinfra.NewClient(srv.URL), security.NewAuditor(), analyst, 0.1, time.Minute, "").
+		WithSuspects(func() []domain.SuspectIP { return suspects })
+
+	for _, step := range []struct {
+		name  string
+		ips   []string
+		calls int
+	}{
+		{"first cycle", nil, 1},
+		{"nothing changed", nil, 1},
+		{"new attacker", []string{"198.51.100.1"}, 2},
+		{"same attacker", []string{"198.51.100.1"}, 2},
+		{"attacker gone", nil, 2},
+	} {
+		suspects = nil
+		for _, ip := range step.ips {
+			suspects = append(suspects, domain.SuspectIP{IP: ip})
+		}
+		w.runOnce()
+		if analyst.calls != step.calls {
+			t.Fatalf("%s: %d AI calls, want %d", step.name, analyst.calls, step.calls)
+		}
 	}
 }

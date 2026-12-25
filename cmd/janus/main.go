@@ -188,12 +188,11 @@ func main() {
 		aiWorker   *app.AIAuditWorker
 		consultSvc *app.ConsultService
 		llmClient  *llm.Client
-		analyst    *llm.VLLMAnalyst
 	)
 	if cfg.VLLMEnabled {
 		known := app.ParseKnownMiddlewares(cfg.KnownMiddlewares)
 		llmClient = llm.NewClient(cfg.VLLMURL, cfg.VLLMModel, cfg.VLLMAPIKey)
-		analyst = llm.NewAnalyst(llmClient, cfg.JanusEnv, known).
+		analyst := llm.NewAnalyst(llmClient, cfg.JanusEnv, known).
 			WithProtectedIPs(whitelist.List)
 		aiWorker = app.NewAIAuditWorker(
 			client, auditor, analyst,
@@ -231,15 +230,21 @@ func main() {
 	)
 	if cfg.AccessLogPath != "" {
 		logTailer = janusLogs.NewAccessLogTailer(cfg.AccessLogPath, 5*time.Second)
-		trafficAnalyzer = janusLogs.NewTrafficAnalyzer(cfg.AccessLogPath, 60*time.Second)
+		trafficAnalyzer = janusLogs.NewTrafficAnalyzer(cfg.AccessLogPath, 60*time.Second).
+			WithBlockedCheck(shield.WasBlockedAt)
+		shield.WithEventListener(func(e domain.ShieldEvent) {
+			if e.Action == domain.ShieldActionUnblock {
+				trafficAnalyzer.Forget(e.IP, e.At)
+			}
+		})
 	}
 
 	// The AI audit may only accuse IPs that the access log shows misbehaving, under the
 	// same evidence gates as the threat-intel auto-block.
-	if analyst != nil && trafficAnalyzer != nil {
+	if aiWorker != nil && trafficAnalyzer != nil {
 		rule := domain.SuspectRule{MinHits: cfg.IntelAutoBlockMinHits, MinErrorRate: cfg.IntelAutoBlockMinErr}
-		analyst.WithSuspects(app.SuspectSource(trafficAnalyzer, rule, func(ip string) bool {
-			return whitelist.Contains(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
+		aiWorker.WithSuspects(app.SuspectSource(trafficAnalyzer, rule, func(ip string) bool {
+			return whitelist.Contains(ip) || shield.IsBlocked(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
 		}))
 	}
 

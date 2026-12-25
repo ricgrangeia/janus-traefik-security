@@ -1,6 +1,6 @@
 # Janus — Traefik Security Bridge
 
-> **Version:** 1.0.0 · **License:** MIT · **Stack:** Go 1.22 · Docker · Tailwind CSS
+> **Version:** 1.2.0 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
 
 Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the gap between **DevOps** (who configures the proxy) and **Developers** (who need to understand what is exposed and how). It surfaces security gaps, detects active attacks, blocks hostile IPs, and delivers AI-powered threat intelligence — all from a single embedded dashboard.
 
@@ -134,7 +134,7 @@ open http://localhost:9090
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `JANUS_SHIELD_PATH` | `/rules/blocklist.yaml` | Traefik dynamic-config blocklist file |
+| `JANUS_SHIELD_PATH` | `/rules/janus-middleware.yaml` | Traefik dynamic-config file with the `janus-gate` middleware (blocked IPs are kept in `JANUS_SHIELD_STATE_PATH`) |
 | `JANUS_AUTO_BLOCK_MIN` | `10` | Min AI severity (1–10) to trigger auto-block. Only IPs that the access log shows misbehaving can be blocked (same `JANUS_INTEL_AUTOBLOCK_MIN_HITS` / `_MIN_ERROR_RATE` gates); works without Telegram |
 | `JANUS_ACCESS_LOG_PATH` | `/logs/access.log` | Traefik JSON access log path |
 | `JANUS_AUTO_WHITELIST_OWN_IP` | `false` | On every (re)start, auto-detect Janus's own public IP and add it to the admin whitelist + trusted whitelist. See [Self-Heal](#self-heal-recovering-from-a-dynamic-ip) below |
@@ -221,11 +221,11 @@ Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cook
 ```text
 janus/
 ├── cmd/janus/main.go              # Wiring only: config, DI, worker & server lifecycle
-├── go.mod                         # Go 1.22; minimal external deps
+├── go.mod                         # Go 1.25; minimal external deps
 ├── Dockerfile                     # Multi-stage → scratch image
 ├── docker-compose.yml             # Joins proxy-network + ai-network
 ├── .env.example                   # All environment variables documented
-├── VERSION                        # SemVer (currently 1.0.0)
+├── VERSION                        # SemVer (currently 1.2.0)
 ├── CHANGELOG.md                   # Full release history
 ├── configs/
 │   └── policies.json              # Default security policies (embedded)

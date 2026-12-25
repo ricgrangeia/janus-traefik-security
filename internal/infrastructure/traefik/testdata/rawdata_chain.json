@@ -1,0 +1,238 @@
+{
+    "routers": {
+        "api@internal": {
+            "entryPoints": [
+                "traefik"
+            ],
+            "service": "api@internal",
+            "rule": "PathPrefix(`/api`)",
+            "ruleSyntax": "default",
+            "priority": 9223372036854775806,
+            "observability": {
+                "accessLogs": true,
+                "metrics": true,
+                "tracing": true,
+                "traceVerbosity": "minimal"
+            },
+            "status": "enabled",
+            "using": [
+                "traefik"
+            ]
+        },
+        "chained@file": {
+            "entryPoints": [
+                "web"
+            ],
+            "middlewares": [
+                "janus-gate@file",
+                "sec@file"
+            ],
+            "service": "s",
+            "rule": "Host(`b.test`)",
+            "priority": 14,
+            "observability": {
+                "accessLogs": true,
+                "metrics": true,
+                "tracing": true,
+                "traceVerbosity": "minimal"
+            },
+            "status": "enabled",
+            "using": [
+                "web"
+            ]
+        },
+        "dashboard@internal": {
+            "entryPoints": [
+                "traefik"
+            ],
+            "middlewares": [
+                "dashboard_redirect@internal",
+                "dashboard_stripprefix@internal"
+            ],
+            "service": "dashboard@internal",
+            "rule": "PathPrefix(`/`)",
+            "ruleSyntax": "default",
+            "priority": 9223372036854775805,
+            "observability": {
+                "accessLogs": true,
+                "metrics": true,
+                "tracing": true,
+                "traceVerbosity": "minimal"
+            },
+            "status": "enabled",
+            "using": [
+                "traefik"
+            ]
+        },
+        "missing@file": {
+            "entryPoints": [
+                "web"
+            ],
+            "middlewares": [
+                "janus-gate@file",
+                "auth@file"
+            ],
+            "service": "s",
+            "rule": "Host(`c.test`)",
+            "priority": 14,
+            "observability": {
+                "accessLogs": true,
+                "metrics": true,
+                "tracing": true,
+                "traceVerbosity": "minimal"
+            },
+            "status": "enabled",
+            "using": [
+                "web"
+            ]
+        },
+        "plain@file": {
+            "entryPoints": [
+                "web"
+            ],
+            "middlewares": [
+                "janus-gate@file"
+            ],
+            "service": "s",
+            "rule": "Host(`a.test`)",
+            "priority": 14,
+            "observability": {
+                "accessLogs": true,
+                "metrics": true,
+                "tracing": true,
+                "traceVerbosity": "minimal"
+            },
+            "status": "enabled",
+            "using": [
+                "web"
+            ]
+        }
+    },
+    "middlewares": {
+        "allow@file": {
+            "ipAllowList": {
+                "sourceRange": [
+                    "0.0.0.0/0"
+                ]
+            },
+            "status": "enabled"
+        },
+        "auth@file": {
+            "basicAuth": {
+                "users": [
+                    "u:$apr1$H6uskkkW$IgXLP6ewTrSuBkTrqE8wj/"
+                ]
+            },
+            "status": "enabled",
+            "usedBy": [
+                "missing@file"
+            ]
+        },
+        "dashboard_redirect@internal": {
+            "redirectRegex": {
+                "regex": "^(http:\\/\\/(\\[[\\w:.]+\\]|[\\w\\._-]+)(:\\d+)?)\\/$",
+                "replacement": "${1}/dashboard/",
+                "permanent": true
+            },
+            "status": "enabled",
+            "usedBy": [
+                "dashboard@internal"
+            ]
+        },
+        "dashboard_stripprefix@internal": {
+            "stripPrefix": {
+                "prefixes": [
+                    "/dashboard/",
+                    "/dashboard"
+                ]
+            },
+            "status": "enabled",
+            "usedBy": [
+                "dashboard@internal"
+            ]
+        },
+        "inner@file": {
+            "chain": {
+                "middlewares": [
+                    "rl@file",
+                    "allow@file"
+                ]
+            },
+            "status": "enabled"
+        },
+        "janus-gate@file": {
+            "forwardAuth": {
+                "address": "http://127.0.0.1:9099/auth",
+                "trustForwardHeader": true,
+                "maxResponseBodySize": -1,
+                "maxBodySize": -1
+            },
+            "status": "enabled",
+            "usedBy": [
+                "chained@file",
+                "missing@file",
+                "plain@file"
+            ]
+        },
+        "rl@file": {
+            "rateLimit": {
+                "average": 100,
+                "period": "1s",
+                "burst": 50
+            },
+            "status": "enabled"
+        },
+        "sec@file": {
+            "chain": {
+                "middlewares": [
+                    "auth@file",
+                    "inner@file"
+                ]
+            },
+            "status": "enabled",
+            "usedBy": [
+                "chained@file"
+            ]
+        }
+    },
+    "services": {
+        "api@internal": {
+            "status": "enabled",
+            "usedBy": [
+                "api@internal"
+            ]
+        },
+        "dashboard@internal": {
+            "status": "enabled",
+            "usedBy": [
+                "dashboard@internal"
+            ]
+        },
+        "noop@internal": {
+            "status": "enabled"
+        },
+        "s@file": {
+            "loadBalancer": {
+                "servers": [
+                    {
+                        "url": "http://127.0.0.1:9099"
+                    }
+                ],
+                "strategy": "wrr",
+                "passHostHeader": true,
+                "responseForwarding": {
+                    "flushInterval": "100ms"
+                }
+            },
+            "status": "enabled",
+            "usedBy": [
+                "chained@file",
+                "missing@file",
+                "plain@file"
+            ],
+            "serverStatus": {
+                "http://127.0.0.1:9099": "UP"
+            }
+        }
+    }
+}
