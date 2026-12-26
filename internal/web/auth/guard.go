@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -16,6 +17,11 @@ const (
 	loginWindow    = 15 * time.Minute
 	loginMaxTries  = 5
 	defaultSessTTL = 8 * time.Hour
+
+	maxLoginBody     = 4 << 10          // bytes
+	maxVerifications = 2                // each password check takes 64 MB
+	verifyWait       = 10 * time.Second // longest wait for a free check
+	maxTrackedLogins = 1000             // above this, finished windows are removed
 )
 
 // Guard enforces authentication on protected routes.
@@ -25,6 +31,8 @@ type Guard struct {
 	sessions     *SessionStore
 	attempts     *attemptTracker
 	trustedProxy func(ip string) bool // nil = X-Forwarded-For is never trusted
+	verify       func(password, hash string) bool
+	verifySlots  chan struct{} // limits simultaneous password checks
 }
 
 // NewGuard constructs a Guard. If passwordHash is empty, authentication is DISABLED
@@ -35,6 +43,8 @@ func NewGuard(passwordHash, apiToken string) *Guard {
 		apiToken:     strings.TrimSpace(apiToken),
 		sessions:     NewSessionStore(defaultSessTTL),
 		attempts:     newAttemptTracker(),
+		verify:       VerifyPassword,
+		verifySlots:  make(chan struct{}, maxVerifications),
 	}
 }
 
@@ -85,16 +95,14 @@ func (g *Guard) isAuthenticated(r *http.Request) bool {
 func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := g.clientIP(r)
 	if !g.attempts.allow(ip) {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{
-			"error": "too many failed attempts — try again later",
-		})
+		writeTooManyAttempts(w)
 		return
 	}
 
 	var body struct {
 		Password string `json:"password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Password == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody)).Decode(&body); err != nil || body.Password == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password required"})
 		return
 	}
@@ -106,8 +114,22 @@ func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !VerifyPassword(body.Password, g.passwordHash) {
-		g.attempts.fail(ip)
+	select {
+	case g.verifySlots <- struct{}{}:
+		defer func() { <-g.verifySlots }()
+	case <-time.After(verifyWait):
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "too many logins at once — try again"})
+		return
+	case <-r.Context().Done():
+		return
+	}
+
+	// Counted before the check, or simultaneous requests would all get past the limit.
+	if !g.attempts.take(ip) {
+		writeTooManyAttempts(w)
+		return
+	}
+	if !g.verify(body.Password, g.passwordHash) {
 		slog.Warn("login failed", "ip", ip)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
@@ -164,6 +186,12 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeTooManyAttempts(w http.ResponseWriter) {
+	writeJSON(w, http.StatusTooManyRequests, map[string]string{
+		"error": "too many failed attempts — try again later",
+	})
 }
 
 func requestIsTLS(r *http.Request) bool {
@@ -226,18 +254,26 @@ func (t *attemptTracker) allow(ip string) bool {
 	return e.count < loginMaxTries
 }
 
-func (t *attemptTracker) fail(ip string) {
+// take uses up one attempt of ip and reports whether it had any left.
+func (t *attemptTracker) take(ip string) bool {
 	if ip == "" {
-		return
+		return true
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.entries[ip]
 	if !ok || time.Since(e.firstSeen) > loginWindow {
+		if len(t.entries) >= maxTrackedLogins {
+			maps.DeleteFunc(t.entries, func(_ string, e *attemptEntry) bool { return time.Since(e.firstSeen) > loginWindow })
+		}
 		t.entries[ip] = &attemptEntry{count: 1, firstSeen: time.Now()}
-		return
+		return true
+	}
+	if e.count >= loginMaxTries {
+		return false
 	}
 	e.count++
+	return true
 }
 
 func (t *attemptTracker) reset(ip string) {

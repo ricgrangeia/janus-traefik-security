@@ -247,7 +247,7 @@ func main() {
 	if aiWorker != nil && trafficAnalyzer != nil {
 		rule := domain.SuspectRule{MinHits: cfg.IntelAutoBlockMinHits, MinErrorRate: cfg.IntelAutoBlockMinErr}
 		aiWorker.WithSuspects(app.SuspectSource(trafficAnalyzer, rule, func(ip string) bool {
-			return whitelist.Contains(ip) || shield.IsBlocked(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
+			return domain.IsInternalIP(ip) || whitelist.Contains(ip) || shield.IsBlocked(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
 		}))
 	}
 

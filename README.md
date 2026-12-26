@@ -1,6 +1,6 @@
 # Janus — Traefik Security Bridge
 
-> **Version:** 1.2.1 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
+> **Version:** 1.2.2 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
 
 Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the gap between **DevOps** (who configures the proxy) and **Developers** (who need to understand what is exposed and how). It surfaces security gaps, detects active attacks, blocks hostile IPs, and delivers AI-powered threat intelligence — all from a single embedded dashboard.
 
@@ -151,6 +151,7 @@ open http://localhost:9090
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JANUS_ADMIN_PASSWORD_HASH` | *(empty)* | argon2id PHC hash — when unset, the dashboard is **unauthenticated**. Generate with `janus hash-password`. |
+| `JANUS_BIND` | `0.0.0.0` | Host address the port is published on. Use `127.0.0.1` unless you open `host:9090` from another machine |
 | `JANUS_API_TOKEN` | *(empty)* | Optional bearer token for scripted access (`Authorization: Bearer …`) |
 
 Generate a hash:
@@ -160,7 +161,7 @@ docker compose run --rm janus hash-password
 # type password, copy output, paste into .env as JANUS_ADMIN_PASSWORD_HASH='...'
 ```
 
-Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cookies, `Secure` flag auto-set when served over HTTPS. Login throttle: 5 attempts / 15 min per IP. `X-Forwarded-For` is only trusted when the request comes from the host in `TRAEFIK_API_URL`.
+Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cookies, `Secure` flag auto-set when served over HTTPS. Login throttle: 5 attempts / 15 min per IP, and 2 password checks at a time. `X-Forwarded-For` is only trusted when the request comes from the host in `TRAEFIK_API_URL`.
 
 > ⚠ **Compose / Portainer `$` escaping gotcha.** The argon2id hash contains `$` separators (e.g. `$argon2id$v=19$m=…$salt$hash`). Docker Compose treats `$` as variable expansion, so if you paste the hash verbatim into a `docker-compose.yml` `environment:` block or a `.env` file loaded by compose, segments like `$v`, `$m`, `$i…` expand to empty strings and the stored value becomes garbage — login will fail with "invalid credentials" for any password.
 >
@@ -225,7 +226,7 @@ janus/
 ├── Dockerfile                     # Multi-stage → scratch image
 ├── docker-compose.yml             # Joins proxy-network + ai-network
 ├── .env.example                   # All environment variables documented
-├── VERSION                        # SemVer (currently 1.2.1)
+├── VERSION                        # SemVer (currently 1.2.2)
 ├── CHANGELOG.md                   # Full release history
 ├── configs/
 │   └── policies.json              # Default security policies (embedded)

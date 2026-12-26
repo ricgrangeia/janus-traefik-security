@@ -107,7 +107,8 @@ services:
       - ${TRAEFIK_LOG_DIR:-/var/log/traefik}:/traefik-logs:ro
 
     ports:
-      - "${JANUS_PORT:-9090}:${JANUS_PORT:-9090}"
+      # JANUS_BIND=127.0.0.1 keeps the port off the network; Traefik does not need it.
+      - "${JANUS_BIND:-0.0.0.0}:${JANUS_PORT:-9090}:${JANUS_PORT:-9090}"
     networks:
       - proxy-network
       - ai-network

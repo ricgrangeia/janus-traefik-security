@@ -6,6 +6,26 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.2] — 2026-12-26
+
+### Added
+
+- `JANUS_BIND` sets the host address the port is published on
+
+### Fixed
+
+- Blocks were lost if Janus died while saving them; state files are now replaced in one step
+- Blocking by hand an IP that had a temporary automatic block left it temporary; it now becomes permanent
+- Automatic blocks refuse private and internal addresses, such as the Docker gateway. They can still be blocked by hand
+- IPv6 addresses written in another form did not match their block or whitelist entry
+
+### Security
+
+- Simultaneous logins got past the 5 attempt limit and could exhaust the memory, taking down Janus and the sites behind `janus-gate`. Login bodies had no size limit
+- `.env.example` did not mention `JANUS_ADMIN_PASSWORD_HASH`, without which the dashboard is open
+
+---
+
 ## [1.2.1] — 2026-12-26
 
 ### Fixed

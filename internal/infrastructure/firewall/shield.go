@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/janus-project/janus/domain"
+	"github.com/janus-project/janus/internal/infrastructure/atomicfile"
 )
 
 const (
@@ -154,6 +155,7 @@ func (s *ShieldService) emit(e domain.ShieldEvent) {
 // Immunity is checked first — an IP that becomes immune after being blocked is
 // treated as unblocked, preventing accidental lockouts.
 func (s *ShieldService) IsBlocked(ip string) bool {
+	ip = domain.NormalizeIP(ip)
 	if s.immunity != nil && s.immunity(ip) {
 		return false
 	}
@@ -169,6 +171,7 @@ func (s *ShieldService) IsBlocked(ip string) bool {
 // WasBlockedAt reports whether the current block entry of ip covers the moment at. Entries
 // that expired but were not purged yet still answer for the time they were active.
 func (s *ShieldService) WasBlockedAt(ip string, at time.Time) bool {
+	ip = domain.NormalizeIP(ip)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	e, ok := s.blocked[ip]
@@ -212,8 +215,8 @@ func (s *ShieldService) GetAdminWhitelist() []string {
 }
 
 // BlockIP adds ip to the blocklist permanently — no expiry. Used by manual
-// blocks from the dashboard/API. Idempotent: re-blocking an already-blocked
-// IP becomes a no-op (it stays whatever it was).
+// blocks from the dashboard/API. A temporary block of the same IP becomes
+// permanent; one that is already permanent stays as it was.
 func (s *ShieldService) BlockIP(ip string) error {
 	return s.blockInternal(ip, domain.ShieldOriginManual, 0)
 }
@@ -222,9 +225,12 @@ func (s *ShieldService) BlockIP(ip string) error {
 // in the last 24h. Returns the duration applied (in minutes) and the offense
 // count (1 = first block in 24h, 2 = second, …). Returns (0, 0, err) on failure.
 func (s *ShieldService) BlockIPAuto(ip string) (durationMin int, offenseCount int, err error) {
-	ip = strings.TrimSpace(ip)
+	ip = domain.NormalizeIP(ip)
 	if net.ParseIP(ip) == nil {
 		return 0, 0, fmt.Errorf("invalid IP address: %q", ip)
+	}
+	if domain.IsInternalIP(ip) {
+		return 0, 0, fmt.Errorf("IP %s is internal and is only blocked manually", ip)
 	}
 	if s.immunity != nil && s.immunity(ip) {
 		slog.Info("[IMMUNITY] Prevented ban of protected IP", "ip", ip)
@@ -256,7 +262,7 @@ func (s *ShieldService) BlockIPAuto(ip string) (durationMin int, offenseCount in
 // blockInternal is the shared block path. durationMin=0 means permanent.
 // Caller must NOT hold s.mu — this function takes the lock.
 func (s *ShieldService) blockInternal(ip string, origin domain.ShieldOrigin, durationMin int) error {
-	ip = strings.TrimSpace(ip)
+	ip = domain.NormalizeIP(ip)
 	if net.ParseIP(ip) == nil {
 		return fmt.Errorf("invalid IP address: %q", ip)
 	}
@@ -280,12 +286,17 @@ func (s *ShieldService) blockInternal(ip string, origin domain.ShieldOrigin, dur
 	// No defer: the event is emitted after the unlock.
 	s.mu.Lock()
 	if existing, ok := s.blocked[ip]; ok && !existing.Expired(now) {
-		s.mu.Unlock()
-		return nil // idempotent — already blocked and still active
+		if existing.IsPermanent() || !entry.IsPermanent() {
+			s.mu.Unlock()
+			return nil // idempotent — already blocked and still active
+		}
+		// The block goes on, now without an end: same start, and not a new offense.
+		entry.BlockedAt = existing.BlockedAt
+	} else {
+		s.history = append(s.history, historyEntry{IP: ip, BlockedAt: now, DurationMin: durationMin})
+		s.pruneHistoryLocked()
 	}
 	s.blocked[ip] = entry
-	s.history = append(s.history, historyEntry{IP: ip, BlockedAt: now, DurationMin: durationMin})
-	s.pruneHistoryLocked()
 	err := s.saveState()
 	s.mu.Unlock()
 	if err != nil {
@@ -302,13 +313,13 @@ func (s *ShieldService) UnblockIP(ip string, origin domain.ShieldOrigin) error {
 	if err != nil || !removed {
 		return err
 	}
-	s.emit(domain.ShieldEvent{IP: strings.TrimSpace(ip), Action: domain.ShieldActionUnblock, Origin: origin, At: time.Now().UTC()})
+	s.emit(domain.ShieldEvent{IP: domain.NormalizeIP(ip), Action: domain.ShieldActionUnblock, Origin: origin, At: time.Now().UTC()})
 	return nil
 }
 
 // unblockInternal returns whether anything was removed plus any save error.
 func (s *ShieldService) unblockInternal(ip string) (removed bool, err error) {
-	ip = strings.TrimSpace(ip)
+	ip = domain.NormalizeIP(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.blocked[ip]; !ok {
@@ -344,7 +355,7 @@ func (s *ShieldService) PurgeExpired() []string {
 
 // AddAdminIP adds ip to the admin allowlist and rewrites the Traefik YAML.
 func (s *ShieldService) AddAdminIP(ip string) error {
-	ip = strings.TrimSpace(ip)
+	ip = domain.NormalizeIP(ip)
 	if net.ParseIP(ip) == nil {
 		return fmt.Errorf("invalid IP address: %q", ip)
 	}
@@ -366,7 +377,7 @@ func (s *ShieldService) AddAdminIP(ip string) error {
 
 // RemoveAdminIP removes ip from the admin allowlist and rewrites the Traefik YAML.
 func (s *ShieldService) RemoveAdminIP(ip string) error {
-	ip = strings.TrimSpace(ip)
+	ip = domain.NormalizeIP(ip)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -415,13 +426,23 @@ func (s *ShieldService) loadState() {
 	// the legacy []string format and migrate.
 	var st shieldState
 	if err := json.Unmarshal(data, &st); err == nil && (len(st.Blocked) == 0 || st.Blocked[0].IP != "") {
-		s.adminList = st.AdminList
+		for _, ip := range st.AdminList {
+			s.adminList = append(s.adminList, domain.NormalizeIP(ip))
+		}
 		s.history = st.History
+		for i := range s.history {
+			s.history[i].IP = domain.NormalizeIP(s.history[i].IP)
+		}
 		now := time.Now()
 		for i := range st.Blocked {
 			e := st.Blocked[i]
 			if e.Expired(now) {
 				continue // skip already-expired entries
+			}
+			e.IP = domain.NormalizeIP(e.IP)
+			// Two spellings of one address may have been stored; a permanent block wins.
+			if other, ok := s.blocked[e.IP]; ok && other.IsPermanent() {
+				continue
 			}
 			s.blocked[e.IP] = &e
 		}
@@ -437,6 +458,7 @@ func (s *ShieldService) loadState() {
 	s.adminList = legacy.AdminList
 	now := time.Now().UTC()
 	for _, ip := range legacy.Blocked {
+		ip = domain.NormalizeIP(ip)
 		s.blocked[ip] = &BlockedEntry{
 			IP:        ip,
 			BlockedAt: now,
@@ -468,7 +490,7 @@ func (s *ShieldService) saveState() error {
 	if err := os.MkdirAll(filepath.Dir(s.statePath), 0o755); err != nil {
 		return fmt.Errorf("shield: mkdir state: %w", err)
 	}
-	if err := os.WriteFile(s.statePath, data, 0o644); err != nil {
+	if err := atomicfile.Write(s.statePath, data, 0o644); err != nil {
 		return fmt.Errorf("shield: write state %s: %w", s.statePath, err)
 	}
 	return nil

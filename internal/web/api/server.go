@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -126,10 +127,10 @@ func decodeIP(r *http.Request) (string, error) {
 	var body struct {
 		IP string `json:"ip"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.IP == "" {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil || body.IP == "" {
 		return "", fmt.Errorf("body must be {\"ip\":\"x.x.x.x\"}")
 	}
-	return body.IP, nil
+	return domain.NormalizeIP(body.IP), nil
 }
 
 // forwardedIPs returns every address a Traefik forwardAuth request claims to come from.

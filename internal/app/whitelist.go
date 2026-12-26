@@ -5,14 +5,18 @@ import (
 	"os"
 	"sort"
 	"sync"
+
+	"github.com/janus-project/janus/domain"
+	"github.com/janus-project/janus/internal/infrastructure/atomicfile"
 )
 
 // WhitelistService persists trusted IPs that the threat-intel AI should classify
 // as LEGITIMATE regardless of traffic pattern.
 type WhitelistService struct {
-	path string
-	mu   sync.RWMutex
-	ips  map[string]struct{}
+	path   string
+	saveMu sync.Mutex // keeps an older list from replacing a newer one on disk
+	mu     sync.RWMutex
+	ips    map[string]struct{}
 }
 
 // NewWhitelistService loads the whitelist from path (creates empty if missing).
@@ -24,21 +28,21 @@ func NewWhitelistService(path string) *WhitelistService {
 
 func (s *WhitelistService) Add(ip string) error {
 	s.mu.Lock()
-	s.ips[ip] = struct{}{}
+	s.ips[domain.NormalizeIP(ip)] = struct{}{}
 	s.mu.Unlock()
 	return s.save()
 }
 
 func (s *WhitelistService) Remove(ip string) error {
 	s.mu.Lock()
-	delete(s.ips, ip)
+	delete(s.ips, domain.NormalizeIP(ip))
 	s.mu.Unlock()
 	return s.save()
 }
 
 func (s *WhitelistService) Contains(ip string) bool {
 	s.mu.RLock()
-	_, ok := s.ips[ip]
+	_, ok := s.ips[domain.NormalizeIP(ip)]
 	s.mu.RUnlock()
 	return ok
 }
@@ -68,17 +72,19 @@ func (s *WhitelistService) load() error {
 	}
 	s.mu.Lock()
 	for _, ip := range ips {
-		s.ips[ip] = struct{}{}
+		s.ips[domain.NormalizeIP(ip)] = struct{}{}
 	}
 	s.mu.Unlock()
 	return nil
 }
 
 func (s *WhitelistService) save() error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	list := s.List()
 	data, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, data, 0o644)
+	return atomicfile.Write(s.path, data, 0o644)
 }

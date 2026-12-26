@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -188,5 +189,57 @@ func TestWasBlockedAt(t *testing.T) {
 	}
 	if s.WasBlockedAt("5.6.7.8", now.Add(-time.Hour)) || s.WasBlockedAt("5.6.7.8", now.Add(time.Hour)) || s.WasBlockedAt("5.6.7.9", now) {
 		t.Error("reported as blocked outside the block")
+	}
+}
+
+func TestManualBlockMakesAutomaticOnePermanent(t *testing.T) {
+	s := newTestShield(t)
+	if _, _, err := s.BlockIPAuto("5.6.7.8"); err != nil {
+		t.Fatal(err)
+	}
+	started := s.ListBlockedDetailed()[0].BlockedAt
+	if err := s.BlockIP("5.6.7.8"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.BlockIPAuto("5.6.7.8"); err != nil { // must not shorten it
+		t.Fatal(err)
+	}
+	e := s.ListBlockedDetailed()[0]
+	if !e.IsPermanent() || e.Source != string(domain.ShieldOriginManual) || !e.BlockedAt.Equal(started) {
+		t.Errorf("entry = %+v, want a permanent manual block with the same start", e)
+	}
+}
+
+func TestAutoBlockRefusesInternalIPs(t *testing.T) {
+	s := newTestShield(t)
+	if _, _, err := s.BlockIPAuto("172.18.0.1"); err == nil || s.IsBlocked("172.18.0.1") {
+		t.Error("the Docker gateway was blocked automatically")
+	}
+	if err := s.BlockIP("172.18.0.1"); err != nil || !s.IsBlocked("172.18.0.1") {
+		t.Errorf("a person must still be able to block it: %v", err)
+	}
+}
+
+func TestIPv6SpellingsAreTheSameAddress(t *testing.T) {
+	s := newTestShield(t)
+	if err := s.BlockIP("2001:DB8::1"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.IsBlocked("2001:db8::1") || !s.IsBlocked("2001:db8:0:0:0:0:0:1") {
+		t.Error("block does not match another spelling")
+	}
+	if err := s.UnblockIP("2001:db8:0::1", domain.ShieldOriginManual); err != nil || s.IsBlocked("2001:DB8::1") {
+		t.Errorf("unblock did not match: %v", err)
+	}
+}
+
+func TestStoredIPv6IsNormalizedOnLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	state := `{"blocked":[{"ip":"2001:DB8::1","blocked_at":"2026-12-01T00:00:00Z"}],"admin_list":[]}`
+	if err := os.WriteFile(path, []byte(state), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := NewShieldService("", path, "http://janus:9090"); !s.IsBlocked("2001:db8::1") {
+		t.Error("a block stored by an earlier version was lost")
 	}
 }

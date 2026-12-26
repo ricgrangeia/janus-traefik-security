@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/janus-project/janus/internal/infrastructure/atomicfile"
 )
 
 const maxHistory = 100
@@ -85,7 +87,7 @@ func (r *Repository) flush() {
 		slog.Warn("storage: marshal failed", "err", err)
 		return
 	}
-	if err := os.WriteFile(r.path, data, 0o644); err != nil {
+	if err := atomicfile.Write(r.path, data, 0o644); err != nil {
 		slog.Warn("storage: write failed", "path", r.path, "err", err)
 	}
 }
