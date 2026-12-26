@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -102,6 +103,7 @@ type promptRouter struct {
 	Middlewares []string `json:"middlewares,omitempty"`
 	HasTLS      bool     `json:"has_tls"`
 	IsHTTPS     bool     `json:"is_https"`
+	Login       string   `json:"login,omitempty"` // stated by the administrator
 }
 
 type promptIssue struct {
@@ -223,6 +225,12 @@ func ContextHash(report domain.AuditReport, snapshot domain.NetworkSnapshot) str
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// loginNotes tells the model what an absent authentication middleware means.
+var loginNotes = map[domain.LoginKind]string{
+	domain.LoginApp:    "the application has its own login",
+	domain.LoginPublic: "public on purpose",
+}
+
 func buildPromptPayload(report domain.AuditReport, snapshot domain.NetworkSnapshot) promptPayload {
 	audits := make([]promptRouterAudit, 0, len(report.RouterAudits))
 	for _, ra := range report.RouterAudits {
@@ -233,9 +241,10 @@ func buildPromptPayload(report domain.AuditReport, snapshot domain.NetworkSnapsh
 			Name:        ra.Router.Name,
 			Rule:        ra.Router.Rule,
 			Entrypoints: ra.Router.Entrypoints,
-			Middlewares: ra.Router.Middlewares,
+			Middlewares: slices.Concat(ra.Router.Middlewares, ra.Router.ManagedMiddlewares),
 			HasTLS:      ra.Router.HasTLS,
 			IsHTTPS:     ra.Router.IsHTTPS,
+			Login:       loginNotes[ra.Router.Login],
 		}
 		issues := make([]promptIssue, 0, len(ra.Issues))
 		for _, is := range ra.Issues {

@@ -89,7 +89,7 @@ func checkTLS(r domain.Router, _ domain.NetworkSnapshot) *domain.SecurityIssue {
 }
 
 func checkAuth(r domain.Router, s domain.NetworkSnapshot) *domain.SecurityIssue {
-	if !s.HasMiddlewareType(r, domain.MiddlewareAuth) {
+	if r.Login.NeedsAuthMiddleware() && !s.HasMiddlewareType(r, domain.MiddlewareAuth) {
 		issue := domain.IssueNoAuth
 		return &issue
 	}

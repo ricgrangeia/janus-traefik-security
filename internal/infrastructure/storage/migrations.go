@@ -134,6 +134,15 @@ var dbMigrations = []migration{
 		);
 		CREATE INDEX IF NOT EXISTS idx_spike_alerts_at ON spike_alerts(at);
 	`},
+	// site is a key of domain.Site; login and rate_limit are domain.LoginKind and domain.RateLevel.
+	{9, `
+		CREATE TABLE IF NOT EXISTS site_options (
+			site        TEXT NOT NULL PRIMARY KEY,
+			login       TEXT NOT NULL DEFAULT '',
+			rate_limit  TEXT NOT NULL DEFAULT '',
+			allowed_ips TEXT NOT NULL DEFAULT ''
+		);
+	`},
 }
 
 // migrateUp runs all pending migrations in order.

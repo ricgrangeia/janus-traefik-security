@@ -52,6 +52,7 @@ func (w *BlockExpiryWorker) Run(ctx context.Context) {
 
 func (w *BlockExpiryWorker) tick() {
 	expired := w.shield.PurgeExpired()
+	w.shield.SyncTraefikFile() // also repairs a file that was deleted, damaged or not writable before
 	for _, ip := range expired {
 		slog.Info("Shield: IP block expired", "ip", ip)
 		if w.notifier != nil && w.notifier.Enabled() {

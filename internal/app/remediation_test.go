@@ -7,6 +7,20 @@ import (
 	"github.com/janus-project/janus/domain"
 )
 
+func TestDockerLabelsNeverShutPeopleOut(t *testing.T) {
+	all := []domain.SecurityIssue{domain.IssueNoAuth, domain.IssueNoRateLimit, domain.IssueNoIPAllowlist}
+	got := FormatDockerLabels(domain.Router{Name: "app@docker"}, all)
+	if strings.Contains(got, "allowlist") || !strings.HasPrefix(got, "# Example only") {
+		t.Errorf("labels:\n%s", got)
+	}
+	if got := FormatDockerLabels(domain.Router{Name: "app@docker"}, all[1:]); strings.Contains(got, "auth") || strings.Contains(got, "#") {
+		t.Errorf("no auth issue, labels:\n%s", got)
+	}
+	if got := FormatDockerLabels(domain.Router{Name: "app@docker"}, all[2:]); got != "" {
+		t.Errorf("only the allowlist missing, labels:\n%s", got)
+	}
+}
+
 func TestDockerLabelsKeepExistingMiddlewares(t *testing.T) {
 	issues := []domain.SecurityIssue{domain.IssueNoAuth, domain.IssueNoRateLimit}
 	for name, c := range map[string]struct {

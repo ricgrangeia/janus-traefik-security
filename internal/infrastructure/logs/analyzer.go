@@ -249,9 +249,10 @@ func (a *TrafficAnalyzer) Forget(ip string, at time.Time) {
 	a.forgotten[ip] = at
 }
 
-// isGateRefusal reports whether r was refused by the Janus gate.
+// isGateRefusal reports whether r was refused for being on the blocklist, by the Janus gate
+// or by the block router. The latter may go on for a while after the block ends.
 func (a *TrafficAnalyzer) isGateRefusal(r parsedRequest) bool {
-	return a.wasBlocked != nil && r.noService && r.status == http.StatusForbidden && a.wasBlocked(r.ip, r.ts)
+	return domain.IsBlockRouter(r.router) || a.wasBlocked != nil && r.noService && r.status == http.StatusForbidden && a.wasBlocked(r.ip, r.ts)
 }
 
 // Run starts the polling loop. Blocks until ctx is cancelled.
@@ -398,10 +399,11 @@ func (a *TrafficAnalyzer) poll() {
 			return
 		}
 		ts := parseTime(e.StartUTC, e.Time)
+		router, _ := domain.OriginalRouter(e.RouterName)
 		updates = append(updates, parsedRequest{
 			ip: ip, status: e.DownstreamStatus,
 			method: clip(e.RequestMethod, maxMethodLen), path: clip(e.RequestPath, maxPathLen),
-			router: e.RouterName, ua: clip(e.UserAgent, domain.MaxUserAgentLen),
+			router: router, ua: clip(e.UserAgent, domain.MaxUserAgentLen),
 			ts: ts, noService: e.ServiceName == "",
 		})
 	})

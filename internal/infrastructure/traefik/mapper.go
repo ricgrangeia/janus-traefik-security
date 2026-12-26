@@ -32,10 +32,14 @@ func ToSnapshot(raw *RawDataDTO, pulseAlerts []domain.PulseAlert, traefikOK bool
 // ── Private mapping functions ─────────────────────────────────────────────
 
 func mapRouters(raw *RawDataDTO) []domain.Router {
+	managed := managedMiddlewares(raw)
 	routers := make([]domain.Router, 0, len(raw.Routers))
 	for name, r := range raw.Routers {
 		// Traefik's own internal routers are infrastructure noise — skip them.
 		if strings.HasSuffix(name, "@internal") {
+			continue
+		}
+		if _, isCopy := domain.OriginalRouter(name); isCopy || domain.IsBlockRouter(name) {
 			continue
 		}
 		routers = append(routers, domain.Router{
@@ -48,6 +52,8 @@ func mapRouters(raw *RawDataDTO) []domain.Router {
 			IsHTTPS:     hasSecureEntrypoint(r.EntryPoints),
 			IsRedirect:  isRedirectOnlyRouter(r, raw.Middlewares),
 			Status:      r.Status,
+
+			ManagedMiddlewares: managed[name],
 		})
 	}
 	return routers

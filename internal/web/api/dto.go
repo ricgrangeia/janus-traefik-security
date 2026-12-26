@@ -16,6 +16,8 @@ type StatusResponse struct {
 	RedFlags       []RouterAuditDTO `json:"red_flags"`
 	PulseAlerts    []PulseAlertDTO  `json:"pulse_alerts"`
 	MetricsEnabled bool             `json:"metrics_enabled"`
+	SiteOptions    bool             `json:"site_options"` // the options of each site can be changed
+	BlockRouter    bool             `json:"block_router"` // Traefik refuses the blocked IPs on its own
 	Overview       *OverviewDTO     `json:"overview,omitempty"`
 	AIInsights     *AIInsightsDTO   `json:"ai_insights,omitempty"`
 	AIEnabled      bool             `json:"ai_enabled"`
@@ -49,6 +51,7 @@ type RouterAuditDTO struct {
 	PolicyViolations   []PolicyViolationDTO `json:"policy_violations,omitempty"`
 	Score              int                  `json:"score"`
 	IsRedirect         bool                 `json:"is_redirect"`
+	Login              string               `json:"login,omitempty"`
 	AIReasoning        string               `json:"ai_reasoning,omitempty"`
 	RemediationSnippet string               `json:"remediation_snippet,omitempty"`
 }
@@ -121,6 +124,24 @@ type RouterInsightDTO struct {
 	AttackSurface string   `json:"attack_surface"`
 	Severity      int      `json:"severity"`
 	Remediation   []string `json:"remediation"`
+}
+
+// SiteOptionsDTO is the body of PUT /api/v1/site.
+type SiteOptionsDTO struct {
+	Router     string   `json:"router"`
+	Login      string   `json:"login"`
+	RateLimit  string   `json:"rate_limit"`
+	AllowedIPs []string `json:"allowed_ips"`
+}
+
+// SiteDTO is the response of /api/v1/site.
+type SiteDTO struct {
+	SiteOptionsDTO
+	Site     []string `json:"site"`    // domains, or the router name when its rule has none
+	Routers  []string `json:"routers"` // every router the options apply to
+	HasRules bool     `json:"has_rules"`
+	Active   bool     `json:"active"` // Traefik is enforcing the rules
+	Warning  string   `json:"warning,omitempty"`
 }
 
 // AccessPageDTO is the response of GET /api/v1/access.

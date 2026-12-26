@@ -59,6 +59,7 @@ type AIAuditWorker struct {
 	store             storage.Store
 	shield            *firewall.ShieldService
 	enrichIP          IPEnricher
+	sites             *SiteService              // nil without SQLite
 	findSuspects      func() []domain.SuspectIP // nil = no access log, so the AI cannot accuse anyone
 	threatSeverityMin int                       // send the Telegram alert when AI severity >= this value
 	autoBlockMin      int                       // auto-block when bot_scan severity >= this value (default 10)
@@ -112,6 +113,12 @@ func (w *AIAuditWorker) WithStorage(s storage.Store) *AIAuditWorker {
 // WithSuspects attaches the lookup of IPs that the access log shows misbehaving.
 func (w *AIAuditWorker) WithSuspects(fn func() []domain.SuspectIP) *AIAuditWorker {
 	w.findSuspects = fn
+	return w
+}
+
+// WithSites attaches the options the administrator chose for each site.
+func (w *AIAuditWorker) WithSites(s *SiteService) *AIAuditWorker {
+	w.sites = s
 	return w
 }
 
@@ -187,6 +194,9 @@ func (w *AIAuditWorker) runOnce() {
 	}
 
 	snapshot := traefikinfra.ToSnapshot(raw, pulseAlerts, true)
+	if w.sites != nil {
+		snapshot = w.sites.Decorate(snapshot)
+	}
 	if w.findSuspects != nil {
 		snapshot.Suspects = w.findSuspects()
 	}

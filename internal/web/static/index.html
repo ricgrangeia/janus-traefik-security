@@ -326,7 +326,7 @@
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-widest">
         Active Blocks
-        <span class="ml-2 text-gray-700 normal-case font-normal">— IPs denied by Traefik janus-gate middleware</span>
+        <span class="ml-2 text-gray-700 normal-case font-normal">— <span id="shield-enforcer">refused by Traefik on every HTTPS site</span></span>
       </h2>
       <button onclick="loadShield()"
         class="text-xs px-3 py-1.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-400 transition">
@@ -342,9 +342,9 @@
   <section>
     <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-widest mb-3">Setup</h2>
     <div class="rounded-lg border border-gray-800 bg-gray-900 px-4 py-3 text-xs text-gray-500 space-y-1">
-      <p>Janus writes the <code class="text-indigo-400">janus-gate</code> middleware to <code class="text-indigo-400">JANUS_SHIELD_PATH</code> (default <code class="text-indigo-400">/rules/janus-middleware.yaml</code>). The blocked IPs stay in Janus, which answers Traefik on each request.</p>
-      <p>Mount the same directory into Traefik and enable the dynamic file provider to activate the <code class="text-indigo-400">janus-gate</code> middleware.</p>
-      <p class="text-gray-600 mt-2">Add to each router you want protected: <code class="text-amber-400">traefik.http.routers.myapp.middlewares=janus-gate@file</code></p>
+      <p>Janus writes the blocked IPs to <code class="text-indigo-400">JANUS_SHIELD_PATH</code> (default <code class="text-indigo-400">/rules/janus-middleware.yaml</code>). Traefik refuses them on every HTTPS site by itself, so the blocks and the sites keep working if Janus stops.</p>
+      <p>Mount the same directory into Traefik and enable the file provider: <code class="text-amber-400">--providers.file.directory=/rules</code> and <code class="text-amber-400">--providers.file.watch=true</code>.</p>
+      <p class="text-gray-600 mt-2">The older <code class="text-indigo-400">janus-gate@file</code> middleware still works, but the sites that use it stop when Janus stops. It is only needed on HTTP entrypoints.</p>
     </div>
   </section>
 
@@ -486,8 +486,56 @@
   </div>
 </div>
 
+<!-- ════════ Site Options Modal ═══════════════════════════════════════════ -->
+<div id="site-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70">
+  <div class="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-lg mx-4 max-h-[85vh] flex flex-col shadow-2xl">
+    <div class="flex items-start justify-between gap-3 px-5 py-3 border-b border-gray-800 shrink-0">
+      <div class="min-w-0">
+        <p id="site-title" class="text-sm font-semibold text-white break-all"></p>
+        <p id="site-routers" class="text-xs text-gray-500 mt-0.5 break-all"></p>
+      </div>
+      <button id="site-close" aria-label="Close" class="text-gray-600 hover:text-white text-xl leading-none px-1">×</button>
+    </div>
+    <form id="site-form" class="overflow-y-auto px-5 py-4 text-xs space-y-4">
+      <label class="block">
+        <span class="text-gray-400 font-semibold">Login</span>
+        <select id="site-login" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white focus:outline-none focus:border-indigo-500">
+          <option value="">Not defined</option>
+          <option value="app">The application has its own login</option>
+          <option value="traefik">Protected in Traefik (basicAuth, Authentik…)</option>
+          <option value="public">Public on purpose</option>
+        </select>
+        <span class="block text-gray-600 mt-1">Only used for the score and the suggestions. It does not add a login.</span>
+      </label>
+      <label class="block">
+        <span class="text-gray-400 font-semibold">Request limit per visitor</span>
+        <select id="site-rate" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white focus:outline-none focus:border-indigo-500">
+          <option value="">Off</option>
+          <option value="normal">Normal — 50 per second</option>
+          <option value="relaxed">Relaxed — 100 per second (Nextcloud, photos, file sync)</option>
+        </select>
+      </label>
+      <label class="block">
+        <span class="text-gray-400 font-semibold">Who can enter</span>
+        <select id="site-access" class="mt-1 w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white focus:outline-none focus:border-indigo-500">
+          <option value="all">Everyone</option>
+          <option value="ips">Only these IPs</option>
+        </select>
+      </label>
+      <div id="site-ips-box" class="hidden">
+        <textarea id="site-ips" rows="4" aria-label="Allowed IPs" placeholder="One IP or range per line, e.g.&#10;203.0.113.7&#10;192.168.1.0/24"
+          class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white placeholder-gray-600 focus:outline-none focus:border-indigo-500"></textarea>
+        <p class="text-amber-500 mt-1">Everyone else gets a 403, you included if your IP is not here. Does not work on domains behind the Cloudflare proxy.</p>
+      </div>
+      <p id="site-state" class="text-gray-500"></p>
+      <p id="site-result" class="hidden" role="status"></p>
+      <button id="site-save" type="submit" class="px-4 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white font-semibold transition">Save</button>
+    </form>
+  </div>
+</div>
+
 <footer class="mt-16 border-t border-gray-900 text-center py-4 text-xs text-gray-700">
-  Janus v0.8.0 — bridge between DevOps &amp; Developers
+  Janus — bridge between DevOps &amp; Developers
 </footer>
 
 <script>
@@ -513,6 +561,14 @@ async function refresh() {
 }
 
 let _immuneIPs = new Set();
+let blockRouterActive = false; // Traefik has the list of blocked IPs, as of the last refresh
+let blockedCount = 0;
+
+function renderEnforcer() {
+  document.getElementById('shield-enforcer').textContent =
+    !blockedCount || blockRouterActive ? 'refused by Traefik on every HTTPS site'
+    : 'Traefik does not have this list yet; only the routers with janus-gate refuse these IPs';
+}
 
 async function loadShield() {
   const el = document.getElementById('shield-list');
@@ -525,6 +581,8 @@ async function loadShield() {
     _immuneIPs = new Set(data.immune_ips ?? []);
     renderTrustedPills(wlRes?.ok ? await wlRes.json().catch(() => []) : (data.immune_ips ?? []));
     renderAdminPills(data.admin_whitelist ?? []);
+    blockedCount = (data.blocked_ips ?? []).length;
+    renderEnforcer();
     renderShieldList(data.blocked_ips ?? [], data.activity ?? {}, data.blocked_entries ?? []);
   } catch (e) {
     el.innerHTML = `<div class="text-xs text-red-400">Failed to load: ${esc(e.message)}</div>`;
@@ -637,6 +695,9 @@ async function removeAdminIP(ip) {
 
 function render(d, history) {
   hideError();
+  siteOptionsEnabled = d.site_options;
+  blockRouterActive = d.block_router;
+  renderEnforcer();
   renderStatus(d.traefik_ok);
   renderOverview(d.overview);
   renderScore(d.overall_score);
@@ -705,6 +766,9 @@ const ALL_CHECKS = [
   { code: 'SEC-004', label: 'IP allowlist middleware',    severity: 'low'      },
 ];
 
+// What the administrator said about the login of the site, shown instead of the check.
+const LOGIN_NOTES = { app: 'The application has its own login', public: 'Public on purpose' };
+
 function routerChecklist(f) {
   const failedCodes = new Set((f.issues ?? []).map(i => i.code));
   return ALL_CHECKS.map(check => {
@@ -718,7 +782,7 @@ function routerChecklist(f) {
          </li>`
       : `<li class="text-xs flex items-center gap-2 text-emerald-500">
            <span class="shrink-0">✓</span>
-           <span>${esc(check.label)}</span>
+           <span>${esc((check.code === 'SEC-001' && LOGIN_NOTES[f.login]) || check.label)}</span>
          </li>`;
   }).join('');
 }
@@ -749,6 +813,7 @@ function renderFlags(flags) {
             <p class="text-xs text-gray-500 mt-0.5 truncate">${esc(f.rule)}</p>
           </div>
           <div class="flex items-center gap-2 shrink-0">
+            ${siteButton(f)}
             ${f.remediation_snippet ? `<button onclick="copyFix(this, ${esc(JSON.stringify(f.remediation_snippet))})"
               class="text-[10px] px-2 py-0.5 rounded bg-indigo-900 hover:bg-indigo-700 text-indigo-300 transition">
               📋 Copy Fix
@@ -769,7 +834,10 @@ function renderFlags(flags) {
             <p class="text-sm font-semibold text-white truncate">${esc(f.router_name)}</p>
             <p class="text-xs text-gray-500 mt-0.5 truncate">${esc(f.rule)}</p>
           </div>
-          <span class="shrink-0 text-xs font-bold px-2 py-0.5 rounded bg-emerald-900 text-emerald-300">✓ ${f.score}/100</span>
+          <div class="flex items-center gap-2 shrink-0">
+            ${siteButton(f)}
+            <span class="text-xs font-bold px-2 py-0.5 rounded bg-emerald-900 text-emerald-300">✓ ${f.score}/100</span>
+          </div>
         </div>
       </div>`).join(''));
   }
@@ -1115,6 +1183,134 @@ function copyFix(btn, snippet) {
     btn.textContent = '✗ Failed';
     setTimeout(() => { btn.textContent = '📋 Copy Fix'; }, 2000);
   });
+}
+
+// ── Site options ──────────────────────────────────────────────────────────
+let siteOptionsEnabled = false; // set by render()
+let siteRouter = null;          // router whose options are open
+
+function siteButton(f) {
+  if (!siteOptionsEnabled) return '';
+  return `<button data-site-router="${esc(f.router_name)}"
+    class="text-[10px] px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-300 transition">⚙ Options</button>`;
+}
+
+const siteEl = id => document.getElementById('site-' + id);
+
+function initSiteOptions() {
+  document.getElementById('flags-container').addEventListener('click', e => {
+    const btn = e.target.closest('[data-site-router]');
+    if (btn) openSiteOptions(btn.dataset.siteRouter);
+  });
+  siteEl('close').addEventListener('click', closeSiteOptions);
+  siteEl('modal').addEventListener('click', e => { if (e.target === siteEl('modal')) closeSiteOptions(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSiteOptions(); });
+  siteEl('access').addEventListener('change', toggleSiteIPs);
+  siteEl('form').addEventListener('submit', e => { e.preventDefault(); saveSiteOptions(); });
+}
+
+function toggleSiteIPs() {
+  siteEl('ips-box').classList.toggle('hidden', siteEl('access').value !== 'ips');
+}
+
+function closeSiteOptions() {
+  siteRouter = null;
+  siteEl('modal').classList.replace('flex', 'hidden');
+}
+
+function siteResult(message, ok) {
+  siteEl('result').textContent = message;
+  siteEl('result').className = message ? (ok ? 'text-emerald-400' : 'text-red-400') : 'hidden';
+}
+
+async function openSiteOptions(router) {
+  siteRouter = router;
+  siteEl('title').textContent = router;
+  siteEl('routers').textContent = '';
+  siteEl('state').textContent = 'Loading…';
+  siteResult('');
+  siteEl('save').disabled = true; // until the current options are known
+  siteEl('modal').classList.replace('hidden', 'flex');
+  await loadSiteOptions(router);
+}
+
+async function siteRequest(url, init) {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+async function loadSiteOptions(router) {
+  try {
+    const data = await siteRequest('/api/v1/site?router=' + encodeURIComponent(router));
+    if (siteRouter !== router) return;
+    fillSiteOptions(data);
+    siteEl('save').disabled = false;
+  } catch (e) {
+    if (siteRouter !== router) return;
+    siteEl('state').textContent = '';
+    siteResult('Could not load the options: ' + e.message, false);
+  }
+}
+
+function fillSiteOptions(d) {
+  siteEl('title').textContent = d.site.join(', ');
+  siteEl('routers').textContent = 'Applies to: ' + d.routers.join(', ');
+  siteEl('login').value = d.login;
+  siteEl('rate').value = d.rate_limit;
+  siteEl('access').value = d.allowed_ips.length ? 'ips' : 'all';
+  siteEl('ips').value = d.allowed_ips.join('\n');
+  toggleSiteIPs();
+  showSiteState(d);
+}
+
+function showSiteState(d) {
+  siteEl('state').textContent = !d.has_rules ? 'No rules in Traefik for this site.'
+    : d.active ? '✓ Traefik is applying these rules.'
+    : '⏳ Traefik is not applying these rules yet.';
+}
+
+async function saveSiteOptions() {
+  const router = siteRouter;
+  const ips = siteEl('access').value === 'ips' ? siteEl('ips').value.split(/[\s,;]+/).filter(Boolean) : [];
+  if (siteEl('access').value === 'ips' && !ips.length) {
+    siteResult('Write at least one IP, or choose "Everyone".', false);
+    return;
+  }
+  siteEl('save').disabled = true;
+  siteResult('');
+  try {
+    const data = await siteRequest('/api/v1/site', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ router, login: siteEl('login').value, rate_limit: siteEl('rate').value, allowed_ips: ips }),
+    });
+    if (siteRouter !== router) return;
+    fillSiteOptions(data);
+    siteResult(data.warning || 'Saved.', !data.warning);
+    waitForSiteRules(router, data);
+    refresh();
+  } catch (e) {
+    if (siteRouter === router) siteResult(e.message, false);
+  } finally {
+    if (siteRouter === router) siteEl('save').disabled = false;
+  }
+}
+
+// Traefik takes a few seconds to load the file, so the state is checked again for a while.
+async function waitForSiteRules(router, data) {
+  for (let i = 0; i < 8 && data.has_rules && !data.active; i++) {
+    await new Promise(done => setTimeout(done, 2000));
+    if (siteRouter !== router) return;
+    data = await siteRequest('/api/v1/site?router=' + encodeURIComponent(router)).catch(() => data);
+    if (siteRouter !== router) return;
+    showSiteState(data);
+    if (data.active) refresh();
+  }
+  if (data.has_rules && !data.active && siteRouter === router) {
+    siteEl('state').textContent = '⚠ Traefik is not applying these rules. Check that it watches the directory of JANUS_SHIELD_PATH.';
+  }
 }
 
 // ── Tab switching ────────────────────────────────────────────────────────
@@ -2356,6 +2552,7 @@ function resetCountdown() {
 
 // ── Boot ─────────────────────────────────────────────────────────────────
 initAccessFilters();
+initSiteOptions();
 window.addEventListener('hashchange', openAccessFromHash);
 openAccessFromHash();
 refresh();

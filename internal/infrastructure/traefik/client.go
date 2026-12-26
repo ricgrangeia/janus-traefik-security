@@ -56,6 +56,15 @@ func (c *Client) FetchOverview() (*OverviewDTO, error) {
 	return fetchDTO[OverviewDTO](c, "/api/overview")
 }
 
+// FetchEntryPoints fetches and decodes /api/entrypoints.
+func (c *Client) FetchEntryPoints() ([]EntryPointDTO, error) {
+	eps, err := fetchDTO[[]EntryPointDTO](c, "/api/entrypoints")
+	if err != nil {
+		return nil, err
+	}
+	return *eps, nil
+}
+
 // FetchMetrics returns the raw Prometheus text from /metrics.
 func (c *Client) FetchMetrics() (string, error) {
 	resp, err := c.httpClient.Get(c.baseURL + "/metrics")

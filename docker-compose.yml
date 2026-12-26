@@ -51,8 +51,10 @@ services:
       JANUS_DB_PATH: ${JANUS_DB_PATH:-/app/data/janus.db}
       # Days of daily per-IP access summary kept in SQLite (needs DB and access log).
       JANUS_ACCESS_RETENTION_DAYS: ${JANUS_ACCESS_RETENTION_DAYS:-90}
-      # Shield: Traefik dynamic-config YAML written by Janus at startup (forwardAuth middleware).
+      # Shield: Traefik dynamic-config YAML written by Janus at startup (blocked IPs and janus-gate).
       JANUS_SHIELD_PATH: ${JANUS_SHIELD_PATH:-/rules/janus-middleware.yaml}
+      # HTTPS entrypoints of Traefik where the blocked IPs are refused; off = only through janus-gate.
+      JANUS_BLOCK_ENTRYPOINTS: ${JANUS_BLOCK_ENTRYPOINTS:-websecure}
       # Shield state: JSON file where Janus persists its blocked IP list across restarts.
       JANUS_SHIELD_STATE_PATH: ${JANUS_SHIELD_STATE_PATH:-/app/data/shield_state.json}
       # Internal URL Traefik uses to reach Janus's /auth endpoint (forwardAuth address).

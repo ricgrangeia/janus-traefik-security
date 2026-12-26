@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // NetworkSnapshot is the input to the Auditor domain service.
 // It is a pure value object — a point-in-time capture of the Traefik network state,
 // assembled by the infrastructure layer from raw API responses.
@@ -16,7 +18,7 @@ type NetworkSnapshot struct {
 // Middleware references on a router may or may not carry the @provider suffix;
 // this method handles both cases.
 func (s NetworkSnapshot) HasMiddlewareType(r Router, t MiddlewareType) bool {
-	for _, ref := range r.Middlewares {
+	for _, ref := range slices.Concat(r.Middlewares, r.ManagedMiddlewares) {
 		if mw, ok := s.resolveMiddleware(ref); ok && mw.Provides(t) {
 			return true
 		}

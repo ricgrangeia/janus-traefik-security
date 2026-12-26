@@ -15,6 +15,7 @@ func ToRouterAuditDTOs(audits []domain.RouterAudit) []RouterAuditDTO {
 			Provider:    a.Router.Provider,
 			Score:       a.Score,
 			IsRedirect:  a.Router.IsRedirect,
+			Login:       string(a.Router.Login),
 			AIReasoning: a.AIReasoning,
 			Issues:      make([]IssueDTO, 0, len(a.Issues)),
 		}

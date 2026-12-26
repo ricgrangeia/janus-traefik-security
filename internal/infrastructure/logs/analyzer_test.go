@@ -2,6 +2,7 @@ package logs
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,6 +53,23 @@ func TestAggregateByIPDay(t *testing.T) {
 	c := byKey["2026-12-08 2.2.2.2"]
 	if c.Requests != 1 || c.Count2xx != 1 || len(c.Routers) != 0 || c.ScanProbe {
 		t.Errorf("2.2.2.2 on 12-08 = %+v", c)
+	}
+}
+
+// A blocked IP that keeps trying is not a new attack, even just after its block ended, and the
+// copy of a router counts as the router itself.
+func TestJanusRoutersInTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access.log")
+	a := NewTrafficAnalyzer(path, time.Minute).WithBlockedCheck(func(string, time.Time) bool { return false })
+	a.poll()
+	line := `{"ClientAddr":"1.2.3.4:1","DownstreamStatus":%d,"RouterName":"%s","StartUTC":"` + time.Now().UTC().Format(time.RFC3339) + `"}` + "\n"
+	log := fmt.Sprintf(line, 403, "janus-block@file") + fmt.Sprintf(line, 200, "janus-site-app.docker@file")
+	if err := os.WriteFile(path, []byte(log), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.poll()
+	if got, _ := a.StatsForIP("1.2.3.4"); got.Total != 1 || got.Count4xx != 0 || got.TopRouter != "app@docker" {
+		t.Errorf("stats = %+v, want one good request to app@docker", got)
 	}
 }
 

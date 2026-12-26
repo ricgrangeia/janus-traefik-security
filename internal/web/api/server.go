@@ -40,6 +40,7 @@ type Server struct {
 	AccessMap       *app.AccessMapService
 	IPHistory       *app.IPHistoryService
 	SpikeAlerts     *app.SpikeAlertService
+	Sites           *app.SiteService // nil without SQLite
 	LogTailer       *janusLogs.AccessLogTailer
 	TrafficAnalyzer *janusLogs.TrafficAnalyzer
 	HistoryRepo     storage.Store
@@ -88,6 +89,8 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("/api/v1/access/map", s.handleAccessMap)
 	protected.HandleFunc("/api/v1/access/alerts", s.handleSpikeAlerts)
 	protected.HandleFunc("/api/v1/access/ip/{ip}", s.handleIPHistory)
+
+	protected.HandleFunc("/api/v1/site", s.handleSite)
 
 	protected.HandleFunc("/api/v1/ai/consult", s.handleConsult)
 	protected.HandleFunc("/api/v1/ai-insights", s.handleAIInsights)
@@ -200,6 +203,7 @@ func (s *Server) buildStatus(
 		RedFlags:    []RouterAuditDTO{},
 		PulseAlerts: []PulseAlertDTO{},
 		AIEnabled:   s.AIEnabled,
+		SiteOptions: s.Sites != nil,
 	}
 
 	traefikOK := s.Client.Ping()
@@ -232,6 +236,10 @@ func (s *Server) buildStatus(
 	}
 
 	snapshot := traefikinfra.ToSnapshot(raw, pulseAlerts, traefikOK)
+	if s.Sites != nil {
+		snapshot = s.Sites.Decorate(snapshot)
+	}
+	resp.BlockRouter = raw.HasBlockRouter()
 	report := s.Auditor.Audit(snapshot)
 	report.GeneratedAt = time.Now().UTC()
 

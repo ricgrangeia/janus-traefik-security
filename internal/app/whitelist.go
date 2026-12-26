@@ -17,6 +17,8 @@ type WhitelistService struct {
 	saveMu sync.Mutex // keeps an older list from replacing a newer one on disk
 	mu     sync.RWMutex
 	ips    map[string]struct{}
+
+	onChange func()
 }
 
 // NewWhitelistService loads the whitelist from path (creates empty if missing).
@@ -26,10 +28,23 @@ func NewWhitelistService(path string) *WhitelistService {
 	return s
 }
 
+// WithChangeListener registers fn to run after an IP is added or removed.
+func (s *WhitelistService) WithChangeListener(fn func()) *WhitelistService {
+	s.onChange = fn
+	return s
+}
+
+func (s *WhitelistService) notify() {
+	if s.onChange != nil {
+		s.onChange()
+	}
+}
+
 func (s *WhitelistService) Add(ip string) error {
 	s.mu.Lock()
 	s.ips[domain.NormalizeIP(ip)] = struct{}{}
 	s.mu.Unlock()
+	defer s.notify()
 	return s.save()
 }
 
@@ -37,6 +52,7 @@ func (s *WhitelistService) Remove(ip string) error {
 	s.mu.Lock()
 	delete(s.ips, domain.NormalizeIP(ip))
 	s.mu.Unlock()
+	defer s.notify()
 	return s.save()
 }
 

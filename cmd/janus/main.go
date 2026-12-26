@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ type config struct {
 	DBPath              string
 	AccessRetentionDays int
 	ShieldPath          string
+	BlockEntryPoints    []string // Traefik entrypoints where blocked IPs are refused
 	ShieldStatePath     string
 	JanusInternalURL    string
 	AutoBlockMin        int
@@ -84,6 +86,9 @@ type config struct {
 	BlockStepMin           int           // extra minutes added per repeat offense in same 24h
 	BlockMaxMin            int           // hard cap on a single auto-block duration
 }
+
+// siteRulesFile is written next to the Shield file, in the directory Traefik watches.
+const siteRulesFile = "janus-sites.yaml"
 
 // defaultAccessRetentionDays is how many days of daily per-IP access rows are kept.
 const defaultAccessRetentionDays = 90
@@ -156,7 +161,16 @@ func main() {
 			BaseMin: cfg.BlockBaseMin,
 			StepMin: cfg.BlockStepMin,
 			MaxMin:  cfg.BlockMaxMin,
-		})
+		}).
+		WithBlockEntryPoints(cfg.BlockEntryPoints)
+	// An IP that is trusted while blocked must be let in at once.
+	whitelist.WithChangeListener(shield.SyncTraefikFile)
+
+	// ── Site options (need SQLite) ────────────────────────────────────────
+	var sites *app.SiteService
+	if sqliteRepo != nil && cfg.ShieldPath != "" {
+		sites = app.NewSiteService(client, sqliteRepo, filepath.Join(filepath.Dir(cfg.ShieldPath), siteRulesFile))
+	}
 
 	// ── Self-heal: re-trust our own public IP on every (re)start ─────────
 	// Fixes lockouts caused by a dynamic ISP IP changing between restarts —
@@ -208,7 +222,7 @@ func main() {
 		if notifier != nil {
 			aiWorker.WithNotifier(notifier, cfg.ThreatSeverityMin)
 		}
-		aiWorker.WithShield(shield, cfg.AutoBlockMin)
+		aiWorker.WithShield(shield, cfg.AutoBlockMin).WithSites(sites)
 	}
 
 	// ── GeoIP ────────────────────────────────────────────────────────────
@@ -381,6 +395,7 @@ func main() {
 		AccessMap:       accessMap,
 		IPHistory:       ipHistory,
 		SpikeAlerts:     spikeAlerts,
+		Sites:           sites,
 		LogTailer:       logTailer,
 		TrafficAnalyzer: trafficAnalyzer,
 		HistoryRepo:     historyRepo,
@@ -430,6 +445,9 @@ func main() {
 		startWorker("threat-intel", intelSvc.Run)
 	}
 	startWorker("block-expiry", expiryWorker.Run)
+	if sites != nil {
+		startWorker("site-rules", sites.Run)
+	}
 	if dailyDigest != nil {
 		startWorker("daily-digest", dailyDigest.Run)
 	}
@@ -474,6 +492,17 @@ func main() {
 
 // ── Config ────────────────────────────────────────────────────────────────
 
+// blockEntryPoints parses JANUS_BLOCK_ENTRYPOINTS; "off" leaves the blocking to janus-gate.
+func blockEntryPoints(value string) []string {
+	var names []string
+	for _, name := range strings.Split(value, ",") {
+		if name = strings.TrimSpace(name); name != "" && name != "off" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func loadConfig() config {
 	cfg := config{
 		TraefikURL:             getEnv("TRAEFIK_API_URL", "http://traefik:8080"),
@@ -501,6 +530,7 @@ func loadConfig() config {
 		DBPath:                 getEnv("JANUS_DB_PATH", "/app/data/janus.db"),
 		AccessRetentionDays:    defaultAccessRetentionDays,
 		ShieldPath:             getEnv("JANUS_SHIELD_PATH", "/rules/janus-middleware.yaml"),
+		BlockEntryPoints:       blockEntryPoints(getEnv("JANUS_BLOCK_ENTRYPOINTS", "websecure")),
 		ShieldStatePath:        getEnv("JANUS_SHIELD_STATE_PATH", "/app/data/shield_state.json"),
 		JanusInternalURL:       getEnv("JANUS_INTERNAL_URL", "http://janus:9090"),
 		AccessLogPath:          getEnv("JANUS_ACCESS_LOG_PATH", "/logs/access.log"),

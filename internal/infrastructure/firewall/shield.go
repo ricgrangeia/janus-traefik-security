@@ -1,7 +1,7 @@
 // Package firewall manages Janus's active-defense layer.
-// It keeps an in-memory IP blocklist (persisted as JSON) and writes a
-// Traefik dynamic-config YAML with a forwardAuth middleware so that every
-// request passes through Janus's /auth endpoint before reaching the backend.
+// It keeps an in-memory IP blocklist (persisted as JSON) and writes a Traefik
+// dynamic-config YAML with a router that refuses the blocked IPs, enforced by
+// Traefik alone, and a forwardAuth middleware that asks Janus on each request.
 // No iptables, no root required — pure Docker/Traefik layer.
 package firewall
 
@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 
 const (
 	adminListName  = "janus-admin-whitelist" // ipAllowList for admin-only routes
+	denyName       = "janus-deny"            // refuses every request
 	historyWindow  = 24 * time.Hour          // window used for "blocks in last 24h" counting
 	historyKeep    = 7 * 24 * time.Hour      // total history retention to survive restarts
 	maxHistorySize = 10000                   // hard cap to prevent unbounded growth
@@ -66,9 +68,10 @@ type historyEntry struct {
 	DurationMin int       `json:"duration_min"`
 }
 
-// ShieldService keeps an in-memory IP blocklist and writes two Traefik
-// middlewares: janus-gate (forwardAuth → Janus /auth) and
-// janus-admin-whitelist (ipAllowList for trusted admin IPs).
+// ShieldService keeps an in-memory IP blocklist and writes to Traefik the
+// janus-block router (refuses the blocked IPs) and two middlewares: janus-gate
+// (forwardAuth → Janus /auth) and janus-admin-whitelist (ipAllowList for trusted
+// admin IPs).
 // Safe for concurrent use.
 type ShieldService struct {
 	middlewarePath string // path to Traefik dynamic-config YAML
@@ -81,6 +84,7 @@ type ShieldService struct {
 	history   []historyEntry           // recent block events (auto-pruned to historyKeep window)
 	adminList []string
 	cfg       BlockConfig
+	blockOn   []string // Traefik entrypoints where the blocked IPs are refused; none = janus-gate only
 	onEvent   []func(domain.ShieldEvent)
 }
 
@@ -108,12 +112,34 @@ func NewShieldService(middlewarePath, statePath, janusURL string) *ShieldService
 		janusURL:       strings.TrimRight(janusURL, "/"),
 		blocked:        make(map[string]*BlockedEntry),
 		cfg:            DefaultBlockConfig(),
+		blockOn:        []string{"websecure"},
 	}
 	s.loadState()
-	if err := s.writeMiddlewareConfig(); err != nil {
-		slog.Warn("shield: failed to write middleware config", "err", err)
-	}
+	s.SyncTraefikFile()
 	return s
+}
+
+// WithBlockEntryPoints sets the HTTPS entrypoints where Traefik refuses the blocked IPs.
+func (s *ShieldService) WithBlockEntryPoints(names []string) *ShieldService {
+	s.mu.Lock()
+	s.blockOn = names
+	s.mu.Unlock()
+	s.SyncTraefikFile()
+	return s
+}
+
+// SyncTraefikFile rewrites the Traefik file if it is not what it should be now. A failure is
+// only logged: the block is already stored and the next sync tries again.
+func (s *ShieldService) SyncTraefikFile() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.syncTraefikFileLocked()
+}
+
+func (s *ShieldService) syncTraefikFileLocked() {
+	if err := s.writeMiddlewareConfig(); err != nil {
+		slog.Warn("shield: Traefik file not updated", "err", err)
+	}
 }
 
 // WithBlockConfig overrides the default progressive-block timing.
@@ -135,6 +161,7 @@ func (s *ShieldService) WithBlockConfig(cfg BlockConfig) *ShieldService {
 // for which fn returns true.
 func (s *ShieldService) WithImmunity(fn func(string) bool) *ShieldService {
 	s.immunity = fn
+	s.SyncTraefikFile()
 	return s
 }
 
@@ -298,6 +325,7 @@ func (s *ShieldService) blockInternal(ip string, origin domain.ShieldOrigin, dur
 	}
 	s.blocked[ip] = entry
 	err := s.saveState()
+	s.syncTraefikFileLocked()
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -326,6 +354,7 @@ func (s *ShieldService) unblockInternal(ip string) (removed bool, err error) {
 		return false, nil
 	}
 	delete(s.blocked, ip)
+	s.syncTraefikFileLocked()
 	return true, s.saveState()
 }
 
@@ -345,6 +374,7 @@ func (s *ShieldService) PurgeExpired() []string {
 		if err := s.saveState(); err != nil {
 			slog.Warn("shield: failed to save state after purge", "err", err)
 		}
+		s.syncTraefikFileLocked()
 	}
 	s.mu.Unlock()
 	for _, ip := range expired {
@@ -497,8 +527,7 @@ func (s *ShieldService) saveState() error {
 }
 
 // writeMiddlewareConfig writes the Traefik dynamic-config YAML.
-// Called at startup and whenever the admin list changes.
-// Caller must hold s.mu or be in a single-goroutine context.
+// It does nothing when the file already has the right content. Caller must hold s.mu.
 func (s *ShieldService) writeMiddlewareConfig() error {
 	if s.middlewarePath == "" {
 		return nil
@@ -509,7 +538,25 @@ func (s *ShieldService) writeMiddlewareConfig() error {
 
 	var b strings.Builder
 	b.WriteString("http:\n")
+	blocked := s.refusedIPsLocked()
+	if len(blocked) > 0 {
+		// The highest priority Traefik accepts on any platform, so that no site comes first.
+		fmt.Fprintf(&b, "  routers:\n    %s:\n", domain.BlockRouterName)
+		fmt.Fprintf(&b, "      rule: \"ClientIP(`%s`)\"\n", strings.Join(blocked, "`) || ClientIP(`"))
+		fmt.Fprintf(&b, "      priority: %d\n", math.MaxInt32-1000)
+		fmt.Fprintf(&b, "      entryPoints: [\"%s\"]\n", strings.Join(s.blockOn, `", "`))
+		fmt.Fprintf(&b, "      service: %s\n", domain.BlockRouterName)
+		fmt.Fprintf(&b, "      middlewares: [%s]\n", denyName)
+		b.WriteString("      tls: {}\n")
+		// Never reached. Traefik does not log the requests of internal services such as
+		// noop@internal, and the log shows whether a blocked IP keeps trying.
+		fmt.Fprintf(&b, "  services:\n    %s:\n      loadBalancer:\n        servers: [{url: \"http://127.0.0.1:9\"}]\n", domain.BlockRouterName)
+	}
 	b.WriteString("  middlewares:\n")
+	if len(blocked) > 0 {
+		// An allowlist that nobody is on.
+		fmt.Fprintf(&b, "    %s:\n      ipAllowList:\n        sourceRange: [\"255.255.255.255/32\"]\n", denyName)
+	}
 
 	// janus-gate — forwardAuth: Janus is the gatekeeper, no root needed.
 	b.WriteString("    " + domain.GateMiddlewareName + ":\n")
@@ -528,9 +575,30 @@ func (s *ShieldService) writeMiddlewareConfig() error {
 		}
 	}
 
-	if err := os.WriteFile(s.middlewarePath, []byte(b.String()), 0o644); err != nil {
+	if current, err := os.ReadFile(s.middlewarePath); err == nil && string(current) == b.String() {
+		return nil
+	}
+	if err := atomicfile.Write(s.middlewarePath, []byte(b.String()), 0o644); err != nil {
 		return fmt.Errorf("shield: write middleware config %s: %w", s.middlewarePath, err)
 	}
-	slog.Info("shield: middleware config written", "path", s.middlewarePath, "gate", s.janusURL+"/auth")
+	slog.Info("shield: middleware config written", "path", s.middlewarePath, "gate", s.janusURL+"/auth", "blocked", len(blocked))
 	return nil
+}
+
+// refusedIPsLocked returns the IPs Traefik must refuse, sorted. One invalid address would make
+// Traefik drop the whole rule, so those are left out. Caller must hold s.mu.
+func (s *ShieldService) refusedIPsLocked() []string {
+	if len(s.blockOn) == 0 {
+		return nil
+	}
+	now := time.Now()
+	var out []string
+	for ip, e := range s.blocked {
+		if e.Expired(now) || net.ParseIP(ip) == nil || (s.immunity != nil && s.immunity(ip)) {
+			continue
+		}
+		out = append(out, ip)
+	}
+	sort.Strings(out)
+	return out
 }

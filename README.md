@@ -1,6 +1,6 @@
 # Janus — Traefik Security Bridge
 
-> **Version:** 1.2.3 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
+> **Version:** 1.3.0 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
 
 Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the gap between **DevOps** (who configures the proxy) and **Developers** (who need to understand what is exposed and how). It surfaces security gaps, detects active attacks, blocks hostile IPs, and delivers AI-powered threat intelligence — all from a single embedded dashboard.
 
@@ -10,7 +10,7 @@ Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the ga
 
 ![Janus Architecture](docs/infographic.svg)
 
-Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls Traefik's internal REST API. By default it is a **read-only observer** and live traffic does not pass through it. The exception is the Shield: on routers where you add the `janus-gate` middleware, Traefik asks Janus whether to allow each request, so those routers depend on Janus being up (see [Shield Setup](#shield-setup-traefik-integration)).
+Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls Traefik's internal REST API. Live traffic does not pass through it: Janus writes the blocked IPs and the rules of each site to files that Traefik watches, and Traefik enforces them even while Janus is down. The exception is the older `janus-gate` middleware: routers that use it depend on Janus being up (see [Shield Setup](#shield-setup-traefik-integration)).
 
 ---
 
@@ -36,6 +36,7 @@ Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls
 ### Dashboard
 - Security Score ring gauge (0–100, color-coded)
 - Router red-flag cards sorted worst-first, each with issues, policy violations, AI reasoning, and a "📋 Copy Fix" button
+- "⚙ Options" on each site: type of login, request limit and allowed IPs (see [Site Options](#site-options))
 - Pulse Monitor: error rate per service over the last 5 minutes (from 20 requests up)
 - Janus-AI section: executive summary, chain-of-thought, shadow APIs, bot-scan alerts with "🚫 Block" buttons
 - Configuration drift orange banner
@@ -134,7 +135,8 @@ open http://localhost:9090
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `JANUS_SHIELD_PATH` | `/rules/janus-middleware.yaml` | Traefik dynamic-config file with the `janus-gate` middleware (blocked IPs are kept in `JANUS_SHIELD_STATE_PATH`) |
+| `JANUS_SHIELD_PATH` | `/rules/janus-middleware.yaml` | Traefik dynamic-config file with the blocked IPs and the `janus-gate` middleware. The rules of the sites go to `janus-sites.yaml` in the same directory |
+| `JANUS_BLOCK_ENTRYPOINTS` | `websecure` | Comma-separated HTTPS entrypoints where Traefik refuses the blocked IPs; `off` leaves it to `janus-gate` |
 | `JANUS_AUTO_BLOCK_MIN` | `10` | Min AI severity (1–10) to trigger auto-block. Only IPs that the access log shows misbehaving can be blocked (same `JANUS_INTEL_AUTOBLOCK_MIN_HITS` / `_MIN_ERROR_RATE` gates); works without Telegram |
 | `JANUS_ACCESS_LOG_PATH` | `/logs/access.log` | Traefik JSON access log path |
 | `JANUS_AUTO_WHITELIST_OWN_IP` | `false` | On every (re)start, auto-detect Janus's own public IP and add it to the admin whitelist + trusted whitelist. See [Self-Heal](#self-heal-recovering-from-a-dynamic-ip) below |
@@ -212,6 +214,8 @@ Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cook
 | `GET` | `/api/v1/shield` | Blocked IPs + activity sparklines + AI verdicts |
 | `POST` | `/api/v1/shield/block` | Block an IP — body: `{"ip":"x.x.x.x"}` |
 | `POST` | `/api/v1/shield/unblock` | Unblock an IP — body: `{"ip":"x.x.x.x"}` |
+| `GET` | `/api/v1/site?router=NAME` | Options of the site of a router, and whether Traefik is applying them |
+| `PUT` | `/api/v1/site` | Replace them — body: `{"router":"app@docker","login":"app","rate_limit":"relaxed","allowed_ips":[]}`; `login` = `app`/`traefik`/`public`/empty, `rate_limit` = `normal`/`relaxed`/empty |
 | `GET` | `/api/v1/intel` | Latest threat intelligence report JSON |
 | `POST` | `/api/v1/intel/analyze` | Trigger background intel analysis |
 | `GET` | `/api/v1/intel/report` | Download Markdown threat report |
@@ -230,7 +234,7 @@ janus/
 ├── Dockerfile                     # Multi-stage → scratch image
 ├── docker-compose.yml             # Joins proxy-network + ai-network
 ├── .env.example                   # All environment variables documented
-├── VERSION                        # SemVer (currently 1.2.3)
+├── VERSION                        # SemVer (currently 1.3.0)
 ├── CHANGELOG.md                   # Full release history
 ├── configs/
 │   └── policies.json              # Default security policies (embedded)
@@ -290,13 +294,28 @@ volumes:
   - /opt/janus/logs:/logs
 ```
 
-Then add the middleware to any router you want protected:
+That is all: Traefik refuses the blocked IPs on every site of the `websecure` entrypoint. If yours has another name, set `JANUS_BLOCK_ENTRYPOINTS`. While Janus is down there are no new blocks, and the temporary ones last until it is back.
 
-```
-traefik.http.routers.myapp.middlewares=janus-gate@file
-```
+Traefik looks at the address that connects to it, so on domains behind a proxy such as Cloudflare it sees the proxy and not the visitor.
 
-> `janus-gate` is a `forwardAuth`: Traefik asks Janus (`/auth`) before every request to these routers. If Janus is down, they stop answering until it is back. Routers without the middleware are not affected. The gate only checks the IP blocklist — it is not a login, so it does not count as authentication in the security score.
+### Moving away from `janus-gate`
+
+Up to 1.2, blocking needed the `janus-gate@file` middleware. It is a `forwardAuth`: Traefik asks Janus before every request, and the sites that use it stop while Janus is down. It still works. To stop depending on it:
+
+1. Update Janus and block a test IP. The Shield tab must say "refused by Traefik on every HTTPS site".
+2. Remove `janus-gate@file` from Traefik (`--entrypoints.websecure.http.middlewares=janus-gate@file`) and from the labels of the sites, and recreate those containers.
+
+To go back, add it again. HTTP entrypoints that serve sites without redirecting to HTTPS still need it.
+
+## Site Options
+
+The "⚙ Options" button of each router sets, for all the routers of the same domain:
+
+- **Login** — whether the application has its own login, is protected in Traefik or is public on purpose. It only changes the score and the suggestions; it does not add a login.
+- **Request limit per visitor** — normal (50 per second, bursts of 100) or relaxed (100 per second, bursts of 300).
+- **Who can enter** — everyone, or only some IPs and ranges.
+
+For the last two, Janus writes to `janus-sites.yaml` a copy of the routers of the site, with a priority one point higher and the extra rules. The compose file of the site is not touched. The copies follow the changes of the original within about 10 seconds while Janus is up; a change made while Janus is down only counts when it is back. Routers without a `Host()` rule are treated as separate sites. Needs SQLite (`JANUS_DB_PATH`).
 
 ---
 

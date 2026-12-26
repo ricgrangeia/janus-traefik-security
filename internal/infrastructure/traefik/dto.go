@@ -6,6 +6,8 @@ package traefik
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/janus-project/janus/domain"
 )
 
 // ── API response DTOs ─────────────────────────────────────────────────────
@@ -19,20 +21,60 @@ type RawDataDTO struct {
 	Middlewares map[string]MiddlewareDTO `json:"middlewares"`
 }
 
+// HasBlockRouter reports whether Traefik accepted the router that refuses the blocked IPs.
+func (d RawDataDTO) HasBlockRouter() bool {
+	for name, r := range d.Routers {
+		if domain.IsBlockRouter(name) {
+			return r.Status != "disabled"
+		}
+	}
+	return false
+}
+
 // RouterDTO represents a single Traefik router as returned by the API.
 type RouterDTO struct {
 	EntryPoints []string `json:"entryPoints"`
 	Middlewares []string `json:"middlewares"`
 	Service     string   `json:"service"`
 	Rule        string   `json:"rule"`
+	RuleSyntax  string   `json:"ruleSyntax"`
+	Priority    int64    `json:"priority"`
 	TLS         *TLSDTO  `json:"tls"`
 	Status      string   `json:"status"`
 	Provider    string   `json:"provider"`
+
+	Observability json.RawMessage `json:"observability"`
 }
 
-// TLSDTO holds TLS configuration for a router.
+// TLSDTO holds TLS configuration for a router. It is written back exactly as it was read.
 type TLSDTO struct {
 	CertResolver string `json:"certResolver"`
+
+	raw json.RawMessage
+}
+
+func (t *TLSDTO) UnmarshalJSON(data []byte) error {
+	type plain TLSDTO
+	if err := json.Unmarshal(data, (*plain)(t)); err != nil {
+		return err
+	}
+	t.raw = append(json.RawMessage(nil), data...)
+	return nil
+}
+
+func (t TLSDTO) MarshalJSON() ([]byte, error) {
+	if t.raw == nil {
+		return []byte("{}"), nil
+	}
+	return t.raw, nil
+}
+
+// EntryPointDTO mirrors one item of Traefik's /api/entrypoints response.
+type EntryPointDTO struct {
+	Name string `json:"name"`
+	HTTP struct {
+		Middlewares []string `json:"middlewares"`
+	} `json:"http"`
 }
 
 // ServiceDTO represents a Traefik backend service.

@@ -6,6 +6,21 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.0] — 2026-12-26
+
+### Added
+
+- Options for each site in the dashboard: type of login, request limit and allowed IPs. Traefik enforces them, with no change to the compose file of the site. Needs SQLite and the Traefik file provider on a directory
+- Traefik refuses the blocked IPs on every HTTPS site by itself, so blocks and sites keep working while Janus is down. `janus-gate` still works and is no longer needed on HTTPS
+- `JANUS_BLOCK_ENTRYPOINTS` sets where that happens (default `websecure`, `off` to disable)
+
+### Changed
+
+- Sites with their own login, or public on purpose, no longer lose points for having no authentication middleware
+- Copy Fix never suggests an IP allowlist, which could shut visitors out, and marks the basicAuth label as an example
+
+---
+
 ## [1.2.3] — 2026-12-26
 
 ### Fixed
