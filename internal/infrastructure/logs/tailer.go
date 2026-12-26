@@ -5,7 +5,6 @@ package logs
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -43,11 +42,11 @@ const (
 // storing 403 entries per source IP. Safe for concurrent use.
 type AccessLogTailer struct {
 	path     string
+	log      *follower // only used by poll
 	interval time.Duration
 
 	mu        sync.RWMutex
 	hits      map[string][]HitRecord // IP → bounded slice, newest last
-	offset    int64
 	lastPurge time.Time
 }
 
@@ -56,6 +55,7 @@ type AccessLogTailer struct {
 func NewAccessLogTailer(path string, interval time.Duration) *AccessLogTailer {
 	return &AccessLogTailer{
 		path:     path,
+		log:      &follower{path: path},
 		interval: interval,
 		hits:     make(map[string][]HitRecord),
 	}
@@ -64,6 +64,7 @@ func NewAccessLogTailer(path string, interval time.Duration) *AccessLogTailer {
 // Run tails the log until ctx is cancelled. Designed to run in a goroutine.
 func (t *AccessLogTailer) Run(ctx context.Context) {
 	slog.Info("access-log tailer started", "path", t.path, "interval", t.interval)
+	defer t.log.close()
 	t.poll()
 	tk := time.NewTicker(t.interval)
 	defer tk.Stop()
@@ -112,42 +113,13 @@ func (t *AccessLogTailer) BucketHits(ip string, buckets, bucketSecs int) []int {
 
 // poll reads any new log lines appended since the last call.
 func (t *AccessLogTailer) poll() {
-	f, err := os.Open(t.path)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			slog.Warn("access-log tailer: open", "err", err)
-		}
-		return
-	}
-	defer f.Close()
-
-	// Detect log rotation: file smaller than remembered offset → seek to end of new file.
-	info, _ := f.Stat()
-	t.mu.Lock()
-	if info != nil && info.Size() < t.offset {
-		slog.Info("access-log tailer: rotation detected, skipping to end of new file", "size", info.Size())
-		t.offset = info.Size()
-	}
-	// Cold start: skip historical log entries to avoid OOM when the existing
-	// file is hundreds of MB. Janus only needs new entries from the moment it
-	// starts; the ban-review worker uses the last 30 min only.
-	if t.offset == 0 && info != nil && info.Size() > 0 {
-		slog.Info("access-log tailer: cold start — skipping historical log", "size_bytes", info.Size())
-		t.offset = info.Size()
-	}
-	offset := t.offset
-	t.mu.Unlock()
-
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return
-	}
 	type pending struct {
 		ip  string
 		hit HitRecord
 	}
 	var added []pending
 
-	consumed, err := readLines(f, func(line []byte) {
+	err := t.log.readNew(func(line []byte) {
 		var e traefikEntry
 		if json.Unmarshal(line, &e) != nil {
 			return
@@ -162,15 +134,11 @@ func (t *AccessLogTailer) poll() {
 		ts := parseTime(e.StartUTC, e.Time)
 		added = append(added, pending{ip, HitRecord{Time: ts, Path: clip(e.RequestPath, maxPathLen), Method: clip(e.RequestMethod, maxMethodLen)}})
 	})
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		slog.Warn("access-log tailer: read", "err", err)
-	}
-	if consumed == 0 {
-		return
 	}
 
 	t.mu.Lock()
-	t.offset = offset + consumed
 	for _, a := range added {
 		rec := append(t.hits[a.ip], a.hit)
 		if len(rec) > maxHitsPerIP {

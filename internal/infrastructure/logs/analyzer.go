@@ -3,7 +3,6 @@ package logs
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -204,11 +203,11 @@ func bucketSlot(t time.Time) int64 { return t.Unix() / int64(bucketSize/time.Sec
 // over a sliding retention window (default: last 1 hour). Safe for concurrent use.
 type TrafficAnalyzer struct {
 	path     string
+	log      *follower // only used by poll
 	interval time.Duration
 
 	mu     sync.RWMutex
 	counts map[string]*ipCounter
-	offset int64
 
 	forgotten map[string]time.Time // IP → requests up to this moment do not count
 
@@ -220,6 +219,7 @@ type TrafficAnalyzer struct {
 func NewTrafficAnalyzer(path string, interval time.Duration) *TrafficAnalyzer {
 	return &TrafficAnalyzer{
 		path:      path,
+		log:       &follower{path: path},
 		interval:  interval,
 		counts:    make(map[string]*ipCounter),
 		forgotten: make(map[string]time.Time),
@@ -257,6 +257,7 @@ func (a *TrafficAnalyzer) isGateRefusal(r parsedRequest) bool {
 // Run starts the polling loop. Blocks until ctx is cancelled.
 func (a *TrafficAnalyzer) Run(ctx context.Context) {
 	slog.Info("traffic analyzer started", "path", a.path, "interval", a.interval)
+	defer a.log.close()
 	a.poll()
 	tk := time.NewTicker(a.interval)
 	defer tk.Stop()
@@ -386,37 +387,8 @@ func (a *TrafficAnalyzer) RecentErrors(ip string, n int) ([]ErrorSample, int, in
 }
 
 func (a *TrafficAnalyzer) poll() {
-	f, err := os.Open(a.path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			slog.Debug("traffic analyzer: access log not found — configure Traefik --accesslog.filepath and share the volume", "path", a.path)
-		} else {
-			slog.Warn("traffic analyzer: open", "err", err)
-		}
-		return
-	}
-	defer f.Close()
-
-	info, _ := f.Stat()
-	a.mu.Lock()
-	if info != nil && info.Size() < a.offset {
-		slog.Info("traffic analyzer: rotation detected, skipping to end of new file", "size", info.Size())
-		a.offset = info.Size()
-	}
-	// Cold start: skip historical log entries to avoid OOM on huge files.
-	// Janus only retains the last 1h of stats; older entries would be purged anyway.
-	if a.offset == 0 && info != nil && info.Size() > 0 {
-		slog.Info("traffic analyzer: cold start — skipping historical log", "size_bytes", info.Size())
-		a.offset = info.Size()
-	}
-	offset := a.offset
-	a.mu.Unlock()
-
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return
-	}
 	var updates []parsedRequest
-	consumed, err := readLines(f, func(line []byte) {
+	err := a.log.readNew(func(line []byte) {
 		var e analyzerEntry
 		if json.Unmarshal(line, &e) != nil {
 			return
@@ -433,10 +405,12 @@ func (a *TrafficAnalyzer) poll() {
 			ts: ts, noService: e.ServiceName == "",
 		})
 	})
-	if err != nil {
+	if os.IsNotExist(err) {
+		slog.Debug("traffic analyzer: access log not found — configure Traefik --accesslog.filepath and share the volume", "path", a.path)
+	} else if err != nil {
 		slog.Warn("traffic analyzer: read", "err", err)
 	}
-	if consumed == 0 {
+	if len(updates) == 0 {
 		return
 	}
 
@@ -450,7 +424,6 @@ func (a *TrafficAnalyzer) poll() {
 
 	cutoff := time.Now().UTC().Add(-retentionPeriod)
 	a.mu.Lock()
-	a.offset = offset + consumed
 	for _, u := range counted {
 		if u.ts.Before(cutoff) || !u.ts.After(a.forgotten[u.ip]) {
 			continue
@@ -465,7 +438,7 @@ func (a *TrafficAnalyzer) poll() {
 	a.mu.Unlock()
 
 	// Called outside the lock so a slow listener never blocks readers.
-	if a.onCycle != nil && len(updates) > 0 {
+	if a.onCycle != nil {
 		a.onCycle(aggregateByIPDay(updates))
 	}
 }

@@ -6,6 +6,15 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.3] — 2026-12-26
+
+### Fixed
+
+- Requests logged around an access log rotation were lost, up to a minute of them
+- The README gave two ways of writing the password hash that break it when used together
+
+---
+
 ## [1.2.2] — 2026-12-26
 
 ### Added

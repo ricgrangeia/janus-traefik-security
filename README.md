@@ -1,6 +1,6 @@
 # Janus — Traefik Security Bridge
 
-> **Version:** 1.2.2 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
+> **Version:** 1.2.3 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
 
 Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the gap between **DevOps** (who configures the proxy) and **Developers** (who need to understand what is exposed and how). It surfaces security gaps, detects active attacks, blocks hostile IPs, and delivers AI-powered threat intelligence — all from a single embedded dashboard.
 
@@ -158,20 +158,24 @@ Generate a hash:
 
 ```bash
 docker compose run --rm janus hash-password
-# type password, copy output, paste into .env as JANUS_ADMIN_PASSWORD_HASH='...'
+# type the password and paste the output into .env, between single quotes:
+# JANUS_ADMIN_PASSWORD_HASH='...'
 ```
 
 Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cookies, `Secure` flag auto-set when served over HTTPS. Login throttle: 5 attempts / 15 min per IP, and 2 password checks at a time. `X-Forwarded-For` is only trusted when the request comes from the host in `TRAEFIK_API_URL`.
 
-> ⚠ **Compose / Portainer `$` escaping gotcha.** The argon2id hash contains `$` separators (e.g. `$argon2id$v=19$m=…$salt$hash`). Docker Compose treats `$` as variable expansion, so if you paste the hash verbatim into a `docker-compose.yml` `environment:` block or a `.env` file loaded by compose, segments like `$v`, `$m`, `$i…` expand to empty strings and the stored value becomes garbage — login will fail with "invalid credentials" for any password.
+> ⚠ **The hash contains `$`, which Docker Compose expands.** Pasted as it is, parts of it disappear and every login fails with "invalid credentials". Use the form for the place where you put it, **never both together**:
 >
-> **Fix: double every `$`** when the value goes through compose:
+> - In the `.env` file, single quotes and the hash untouched:
+>   ```env
+>   JANUS_ADMIN_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>'
+>   ```
+> - Directly in `docker-compose.yml`, no quotes and every `$` doubled:
+>   ```yaml
+>   JANUS_ADMIN_PASSWORD_HASH: $$argon2id$$v=19$$m=65536,t=3,p=4$$<salt>$$<hash>
+>   ```
 >
-> ```env
-> JANUS_ADMIN_PASSWORD_HASH=$$argon2id$$v=19$$m=65536,t=3,p=4$$<salt>$$<hash>
-> ```
->
-> Compose un-escapes `$$` → `$` before handing it to the container. Verify with:
+> Verify with:
 >
 > ```bash
 > docker inspect <janus-container> --format '{{range .Config.Env}}{{println .}}{{end}}' | grep JANUS_ADMIN
@@ -226,7 +230,7 @@ janus/
 ├── Dockerfile                     # Multi-stage → scratch image
 ├── docker-compose.yml             # Joins proxy-network + ai-network
 ├── .env.example                   # All environment variables documented
-├── VERSION                        # SemVer (currently 1.2.2)
+├── VERSION                        # SemVer (currently 1.2.3)
 ├── CHANGELOG.md                   # Full release history
 ├── configs/
 │   └── policies.json              # Default security policies (embedded)
