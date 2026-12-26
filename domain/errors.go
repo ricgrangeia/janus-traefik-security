@@ -12,8 +12,8 @@ var (
 // message, decoupling the domain from infrastructure specifics (HTTP status codes,
 // JSON parse errors, etc.).
 type InfrastructureError struct {
-	Sentinel error  // one of the Err* sentinels above
-	Cause    error  // the underlying technical error
+	Sentinel error // one of the Err* sentinels above
+	Cause    error // the underlying technical error
 }
 
 func (e InfrastructureError) Error() string {

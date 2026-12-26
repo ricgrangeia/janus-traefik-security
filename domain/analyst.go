@@ -12,17 +12,17 @@ type RouterInsight struct {
 
 // AIInsights holds the global analysis produced by the AI analyst for one audit cycle.
 type AIInsights struct {
-	Thought            string                     // chain-of-thought reasoning block (Janus-AI internal)
-	Summary            string                     // 2-3 sentence overall assessment
-	Severity           int                        // 0-10 overall severity score
-	Correlations       []string                   // cross-router patterns indicating systemic failures
-	ShadowAPIs         []ShadowAPIAlert           // routes that look like undocumented internal tools
-	AggressivityAlerts []AggressivityAlert         // bot scan vs bad code assessment per service
-	RouterInsights     map[string]RouterInsight    // router name → detailed AI insight
-	PromptTokens       int                        // input tokens consumed
-	CompletionTokens   int                        // output tokens consumed
-	TokensUsed         int                        // total tokens (prompt + completion)
-	LatencyMs          int64                      // round-trip time to vLLM
+	Thought            string                   // chain-of-thought reasoning block (Janus-AI internal)
+	Summary            string                   // 2-3 sentence overall assessment
+	Severity           int                      // 0-10 overall severity score
+	Correlations       []string                 // cross-router patterns indicating systemic failures
+	ShadowAPIs         []ShadowAPIAlert         // routes that look like undocumented internal tools
+	AggressivityAlerts []AggressivityAlert      // bot scan vs bad code assessment per service
+	RouterInsights     map[string]RouterInsight // router name → detailed AI insight
+	PromptTokens       int                      // input tokens consumed
+	CompletionTokens   int                      // output tokens consumed
+	TokensUsed         int                      // total tokens (prompt + completion)
+	LatencyMs          int64                    // round-trip time to vLLM
 	GeneratedAt        time.Time
 	Fallback           bool // true when AI was unavailable and heuristics were used
 }

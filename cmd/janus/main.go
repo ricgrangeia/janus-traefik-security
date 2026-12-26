@@ -37,51 +37,51 @@ import (
 
 // config holds all runtime configuration sourced from environment variables.
 type config struct {
-	TraefikURL        string
-	Port              string
-	AlertThreshold    float64
-	VLLMEnabled       bool
-	VLLMURL           string
-	VLLMModel         string
-	VLLMAPIKey        string
-	AIAuditInterval   time.Duration
-	ReviewInterval    time.Duration
-	JanusEnv          string
-	KnownMiddlewares  string
-	AITracePath       string
-	HistoryPath       string
-	TelegramToken     string
-	TelegramChatID    string
-	TelegramAPIURL    string
-	DailyDigestAt     string
-	SpikeAlerts       bool
-	SpikeFactor       float64
-	SpikeMinRequests  int
-	ThreatSeverityMin int
-	PoliciesPath      string
-	DBPath            string
+	TraefikURL          string
+	Port                string
+	AlertThreshold      float64
+	VLLMEnabled         bool
+	VLLMURL             string
+	VLLMModel           string
+	VLLMAPIKey          string
+	AIAuditInterval     time.Duration
+	ReviewInterval      time.Duration
+	JanusEnv            string
+	KnownMiddlewares    string
+	AITracePath         string
+	HistoryPath         string
+	TelegramToken       string
+	TelegramChatID      string
+	TelegramAPIURL      string
+	DailyDigestAt       string
+	SpikeAlerts         bool
+	SpikeFactor         float64
+	SpikeMinRequests    int
+	ThreatSeverityMin   int
+	PoliciesPath        string
+	DBPath              string
 	AccessRetentionDays int
-	ShieldPath        string
-	ShieldStatePath   string
-	JanusInternalURL  string
-	AutoBlockMin      int
-	AccessLogPath     string
-	GeoIPPath         string
-	GeoIPASNPath      string
-	WhitelistPath     string
-	AdminPasswordHash  string
-	APIToken           string
-	AutoWhitelistOwnIP bool
+	ShieldPath          string
+	ShieldStatePath     string
+	JanusInternalURL    string
+	AutoBlockMin        int
+	AccessLogPath       string
+	GeoIPPath           string
+	GeoIPASNPath        string
+	WhitelistPath       string
+	AdminPasswordHash   string
+	APIToken            string
+	AutoWhitelistOwnIP  bool
 
-	IntelAutoBlock          bool
-	IntelAutoBlockMinErr    float64       // 0.0-1.0; minimum error rate to auto-block
-	IntelAutoBlockMax       int           // max IPs to auto-block per analysis run; 0 = unlimited
-	IntelAutoBlockMinHits   int           // minimum hit count before auto-block considers an IP
-	IntelAutoBlockASNAllow  []uint        // ASN numbers never to auto-block (CDNs etc.)
-	IntelInterval           time.Duration // 0 = manual-only; >0 enables periodic scheduler
-	BlockBaseMin            int           // first auto-block duration (minutes)
-	BlockStepMin            int           // extra minutes added per repeat offense in same 24h
-	BlockMaxMin             int           // hard cap on a single auto-block duration
+	IntelAutoBlock         bool
+	IntelAutoBlockMinErr   float64       // 0.0-1.0; minimum error rate to auto-block
+	IntelAutoBlockMax      int           // max IPs to auto-block per analysis run; 0 = unlimited
+	IntelAutoBlockMinHits  int           // minimum hit count before auto-block considers an IP
+	IntelAutoBlockASNAllow []uint        // ASN numbers never to auto-block (CDNs etc.)
+	IntelInterval          time.Duration // 0 = manual-only; >0 enables periodic scheduler
+	BlockBaseMin           int           // first auto-block duration (minutes)
+	BlockStepMin           int           // extra minutes added per repeat offense in same 24h
+	BlockMaxMin            int           // hard cap on a single auto-block duration
 }
 
 // defaultAccessRetentionDays is how many days of daily per-IP access rows are kept.
@@ -472,37 +472,37 @@ func main() {
 
 func loadConfig() config {
 	cfg := config{
-		TraefikURL:        getEnv("TRAEFIK_API_URL", "http://traefik:8080"),
-		Port:              getEnv("JANUS_PORT", "9090"),
-		AlertThreshold:    0.10,
-		VLLMURL:           getEnv("VLLM_API_URL", ""),
-		VLLMModel:         getEnv("VLLM_MODEL", "qwen2.5-7b-instruct"),
-		VLLMAPIKey:        getEnv("VLLM_API_KEY", ""),
-		AIAuditInterval:   8 * time.Minute,
-		ReviewInterval:    30 * time.Minute,
-		JanusEnv:          getEnv("JANUS_ENV", "production"),
-		KnownMiddlewares:  getEnv("JANUS_KNOWN_MIDDLEWARES", ""),
-		AITracePath:       getEnv("JANUS_AI_TRACE_PATH", "/logs/ai_audit_trace.json"),
-		HistoryPath:       getEnv("JANUS_HISTORY_PATH", "/logs/audit_history.json"),
-		TelegramToken:     getEnv("TELEGRAM_BOT_TOKEN", ""),
-		TelegramChatID:    getEnv("TELEGRAM_CHAT_ID", ""),
-		TelegramAPIURL:    getEnv("TELEGRAM_API_URL", ""),
-		DailyDigestAt:     getEnv("JANUS_DAILY_DIGEST_AT", ""),
-		SpikeAlerts:       getEnvBool("JANUS_SPIKE_ALERTS", true),
-		SpikeFactor:       domain.DefaultSpikeFactor,
-		SpikeMinRequests:  domain.DefaultSpikeMinRequests,
-		ThreatSeverityMin: 8,
-		AutoBlockMin:      10,
-		PoliciesPath:      getEnv("JANUS_POLICIES_PATH", "/configs/policies.json"),
-		DBPath:            getEnv("JANUS_DB_PATH", "/app/data/janus.db"),
-		AccessRetentionDays: defaultAccessRetentionDays,
-		ShieldPath:        getEnv("JANUS_SHIELD_PATH", "/rules/janus-middleware.yaml"),
-		ShieldStatePath:   getEnv("JANUS_SHIELD_STATE_PATH", "/app/data/shield_state.json"),
-		JanusInternalURL:  getEnv("JANUS_INTERNAL_URL", "http://janus:9090"),
-		AccessLogPath:     getEnv("JANUS_ACCESS_LOG_PATH", "/logs/access.log"),
-		GeoIPPath:         getEnv("JANUS_GEOIP_DB_PATH", "/app/data/GeoLite2-City.mmdb"),
-		GeoIPASNPath:      getEnv("JANUS_GEOIP_ASN_DB_PATH", "/app/data/GeoLite2-ASN.mmdb"),
-		WhitelistPath:     getEnv("JANUS_WHITELIST_PATH", "/app/data/whitelist.json"),
+		TraefikURL:             getEnv("TRAEFIK_API_URL", "http://traefik:8080"),
+		Port:                   getEnv("JANUS_PORT", "9090"),
+		AlertThreshold:         0.10,
+		VLLMURL:                getEnv("VLLM_API_URL", ""),
+		VLLMModel:              getEnv("VLLM_MODEL", "qwen2.5-7b-instruct"),
+		VLLMAPIKey:             getEnv("VLLM_API_KEY", ""),
+		AIAuditInterval:        8 * time.Minute,
+		ReviewInterval:         30 * time.Minute,
+		JanusEnv:               getEnv("JANUS_ENV", "production"),
+		KnownMiddlewares:       getEnv("JANUS_KNOWN_MIDDLEWARES", ""),
+		AITracePath:            getEnv("JANUS_AI_TRACE_PATH", "/logs/ai_audit_trace.json"),
+		HistoryPath:            getEnv("JANUS_HISTORY_PATH", "/logs/audit_history.json"),
+		TelegramToken:          getEnv("TELEGRAM_BOT_TOKEN", ""),
+		TelegramChatID:         getEnv("TELEGRAM_CHAT_ID", ""),
+		TelegramAPIURL:         getEnv("TELEGRAM_API_URL", ""),
+		DailyDigestAt:          getEnv("JANUS_DAILY_DIGEST_AT", ""),
+		SpikeAlerts:            getEnvBool("JANUS_SPIKE_ALERTS", true),
+		SpikeFactor:            domain.DefaultSpikeFactor,
+		SpikeMinRequests:       domain.DefaultSpikeMinRequests,
+		ThreatSeverityMin:      8,
+		AutoBlockMin:           10,
+		PoliciesPath:           getEnv("JANUS_POLICIES_PATH", "/configs/policies.json"),
+		DBPath:                 getEnv("JANUS_DB_PATH", "/app/data/janus.db"),
+		AccessRetentionDays:    defaultAccessRetentionDays,
+		ShieldPath:             getEnv("JANUS_SHIELD_PATH", "/rules/janus-middleware.yaml"),
+		ShieldStatePath:        getEnv("JANUS_SHIELD_STATE_PATH", "/app/data/shield_state.json"),
+		JanusInternalURL:       getEnv("JANUS_INTERNAL_URL", "http://janus:9090"),
+		AccessLogPath:          getEnv("JANUS_ACCESS_LOG_PATH", "/logs/access.log"),
+		GeoIPPath:              getEnv("JANUS_GEOIP_DB_PATH", "/app/data/GeoLite2-City.mmdb"),
+		GeoIPASNPath:           getEnv("JANUS_GEOIP_ASN_DB_PATH", "/app/data/GeoLite2-ASN.mmdb"),
+		WhitelistPath:          getEnv("JANUS_WHITELIST_PATH", "/app/data/whitelist.json"),
 		AdminPasswordHash:      getEnv("JANUS_ADMIN_PASSWORD_HASH", ""),
 		APIToken:               getEnv("JANUS_API_TOKEN", ""),
 		AutoWhitelistOwnIP:     getEnvBool("JANUS_AUTO_WHITELIST_OWN_IP", false),

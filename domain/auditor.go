@@ -6,7 +6,7 @@ package domain
 type NetworkSnapshot struct {
 	Routers     []Router
 	Middlewares map[string]MiddlewareDescriptor // keyed by "name@provider" or "name"
-	PulseAlerts []PulseAlert                   // pre-computed by the pulse monitor
+	PulseAlerts []PulseAlert                    // pre-computed by the pulse monitor
 	TraefikOK   bool
 	Suspects    []SuspectIP // attackers seen in the access log; the only IPs the AI may accuse
 }

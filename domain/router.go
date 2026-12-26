@@ -11,8 +11,8 @@ type Router struct {
 	Entrypoints []string
 	Middlewares []string // middleware reference names, resolved via NetworkSnapshot
 	HasTLS      bool
-	IsHTTPS     bool   // set by the infrastructure mapper based on entrypoint type
-	IsRedirect  bool   // true when the router's sole purpose is HTTP→HTTPS redirection
+	IsHTTPS     bool // set by the infrastructure mapper based on entrypoint type
+	IsRedirect  bool // true when the router's sole purpose is HTTP→HTTPS redirection
 	Status      string
 }
 

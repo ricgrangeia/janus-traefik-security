@@ -84,8 +84,8 @@ type ThreatIntelService struct {
 	shield         *firewall.ShieldService
 	autoBlock      bool
 	errorRateFloor float64
-	maxPerRun      int // cap on auto-blocks per analysis cycle; 0 = unlimited
-	minHits        int // minimum hit count required before an IP can be auto-blocked
+	maxPerRun      int           // cap on auto-blocks per analysis cycle; 0 = unlimited
+	minHits        int           // minimum hit count required before an IP can be auto-blocked
 	asnAllowlist   map[uint]bool // ASN numbers never to auto-block regardless of LLM verdict
 	notifier       ThreatNotifier
 	interval       time.Duration // 0 = scheduler disabled (manual-only via /api/v1/intel/analyze)

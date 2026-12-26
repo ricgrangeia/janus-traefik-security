@@ -21,13 +21,13 @@ type RawDataDTO struct {
 
 // RouterDTO represents a single Traefik router as returned by the API.
 type RouterDTO struct {
-	EntryPoints []string   `json:"entryPoints"`
-	Middlewares []string   `json:"middlewares"`
-	Service     string     `json:"service"`
-	Rule        string     `json:"rule"`
-	TLS         *TLSDTO    `json:"tls"`
-	Status      string     `json:"status"`
-	Provider    string     `json:"provider"`
+	EntryPoints []string `json:"entryPoints"`
+	Middlewares []string `json:"middlewares"`
+	Service     string   `json:"service"`
+	Rule        string   `json:"rule"`
+	TLS         *TLSDTO  `json:"tls"`
+	Status      string   `json:"status"`
+	Provider    string   `json:"provider"`
 }
 
 // TLSDTO holds TLS configuration for a router.

@@ -29,7 +29,7 @@ func (r MiddlewareRequirement) ToMiddlewareType() MiddlewareType {
 // Policy defines security requirements for routers whose names match a pattern.
 type Policy struct {
 	Name        string
-	Pattern     string                 // glob-style: *suffix, prefix*, *contains*, exact
+	Pattern     string // glob-style: *suffix, prefix*, *contains*, exact
 	Required    []MiddlewareRequirement
 	Description string
 }

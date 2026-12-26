@@ -66,12 +66,12 @@ type analyzerEntry struct {
 }
 
 const (
-	retentionPeriod          = time.Hour
-	bucketSize               = 5 * time.Minute // granularity of the sliding window
-	maxErrorSamplesPerIP     = 50   // ring-buffer cap
-	maxPathsPerIP            = 64   // bounded map cap — new keys ignored past this
-	maxUserAgentsPerIP       = 16
-	analyzerMaxTrackedIPs    = 1000 // hard cap; LRU eviction beyond this protects against bot-scan memory blow-up
+	retentionPeriod       = time.Hour
+	bucketSize            = 5 * time.Minute // granularity of the sliding window
+	maxErrorSamplesPerIP  = 50              // ring-buffer cap
+	maxPathsPerIP         = 64              // bounded map cap — new keys ignored past this
+	maxUserAgentsPerIP    = 16
+	analyzerMaxTrackedIPs = 1000 // hard cap; LRU eviction beyond this protects against bot-scan memory blow-up
 )
 
 // parsedRequest is one access log line reduced to the fields the analyzer uses.
@@ -221,9 +221,9 @@ type TrafficAnalyzer struct {
 // NewTrafficAnalyzer returns an analyzer for the JSON access log at path.
 func NewTrafficAnalyzer(path string, interval time.Duration) *TrafficAnalyzer {
 	return &TrafficAnalyzer{
-		path:     path,
-		interval: interval,
-		counts:   make(map[string]*ipCounter),
+		path:      path,
+		interval:  interval,
+		counts:    make(map[string]*ipCounter),
 		forgotten: make(map[string]time.Time),
 	}
 }

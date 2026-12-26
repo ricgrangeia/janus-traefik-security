@@ -151,9 +151,9 @@ func confirmedSuspect(ip string, suspects []domain.SuspectIP) string {
 
 func fallbackInsights(cause error) *domain.AIInsights {
 	return &domain.AIInsights{
-		Summary:     "AI analysis currently unavailable.",
+		Summary:      "AI analysis currently unavailable.",
 		Correlations: []string{cause.Error()},
-		GeneratedAt: time.Now().UTC(),
-		Fallback:    true,
+		GeneratedAt:  time.Now().UTC(),
+		Fallback:     true,
 	}
 }

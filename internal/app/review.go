@@ -16,17 +16,17 @@ import (
 )
 
 const (
-	reviewWindowMins   = 30              // analyse last N minutes of post-ban activity
-	reviewBuckets      = 6               // sparkline buckets (one per 5 minutes)
-	reviewBucketSecs   = 300             // 5 minutes per bucket
-	reviewMinAge       = 2 * time.Hour   // skip re-review if last verdict is younger than this
+	reviewWindowMins   = 30               // analyse last N minutes of post-ban activity
+	reviewBuckets      = 6                // sparkline buckets (one per 5 minutes)
+	reviewBucketSecs   = 300              // 5 minutes per bucket
+	reviewMinAge       = 2 * time.Hour    // skip re-review if last verdict is younger than this
 	reviewBetweenCalls = 25 * time.Second // sleep between per-IP LLM calls to throttle vLLM load
 )
 
 // IPVerdict is the result of one AI behavioural review for a banned IP.
 type IPVerdict struct {
-	Verdict    string    // "A" | "B" | "C"
-	Label      string    // human-readable: "PERSISTENT ATTACKER" | "COOLING DOWN"
+	Verdict    string // "A" | "B" | "C"
+	Label      string // human-readable: "PERSISTENT ATTACKER" | "COOLING DOWN"
 	Reasoning  string
 	HitCount   int
 	ReviewedAt time.Time

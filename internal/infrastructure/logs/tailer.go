@@ -35,9 +35,9 @@ type traefikEntry struct {
 }
 
 const (
-	maxHitsPerIP    = 100            // ring-buffer cap per IP — 100 is enough for the ban-review LLM to reason about post-ban behaviour
-	maxTrackedIPs   = 1000           // hard cap on number of IPs in the hits map — protects against unbounded memory growth under bot-scan
-	tailerRetention = 2 * time.Hour  // drop IPs whose newest hit is older than this on each poll
+	maxHitsPerIP    = 100             // ring-buffer cap per IP — 100 is enough for the ban-review LLM to reason about post-ban behaviour
+	maxTrackedIPs   = 1000            // hard cap on number of IPs in the hits map — protects against unbounded memory growth under bot-scan
+	tailerRetention = 2 * time.Hour   // drop IPs whose newest hit is older than this on each poll
 	tailerPurgeFreq = 5 * time.Minute // run the purge sweep at most this often
 )
 
@@ -193,10 +193,10 @@ func (t *AccessLogTailer) poll() {
 }
 
 // purgeLocked is the memory guard for the hits map. Caller must hold t.mu.
-// 1. Drop any IP whose most recent hit is older than tailerRetention.
-// 2. If still above maxTrackedIPs, evict the oldest-last-hit entries until
-//    under cap. This prevents unbounded memory growth during sustained
-//    bot-scan traffic (the original cause of the 6.9 GB RES incident).
+//  1. Drop any IP whose most recent hit is older than tailerRetention.
+//  2. If still above maxTrackedIPs, evict the oldest-last-hit entries until
+//     under cap. This prevents unbounded memory growth during sustained
+//     bot-scan traffic (the original cause of the 6.9 GB RES incident).
 func (t *AccessLogTailer) purgeLocked() {
 	if len(t.hits) == 0 {
 		return

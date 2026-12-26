@@ -60,12 +60,12 @@ type AIAuditWorker struct {
 	shield            *firewall.ShieldService
 	enrichIP          IPEnricher
 	findSuspects      func() []domain.SuspectIP // nil = no access log, so the AI cannot accuse anyone
-	threatSeverityMin int // send the Telegram alert when AI severity >= this value
-	autoBlockMin      int // auto-block when bot_scan severity >= this value (default 10)
+	threatSeverityMin int                       // send the Telegram alert when AI severity >= this value
+	autoBlockMin      int                       // auto-block when bot_scan severity >= this value (default 10)
 
-	mu          sync.RWMutex
-	latest      *domain.AIInsights // nil until first successful AI run
-	lastCtxHash string             // last input hash sent to the LLM
+	mu           sync.RWMutex
+	latest       *domain.AIInsights // nil until first successful AI run
+	lastCtxHash  string             // last input hash sent to the LLM
 	lastSuspects []domain.SuspectIP // suspects of the last completed analysis
 }
 

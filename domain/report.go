@@ -35,7 +35,7 @@ type AuditReport struct {
 	TraefikOK    bool
 	RouterAudits []RouterAudit
 	PulseAlerts  []PulseAlert
-	DriftAlerts  []DriftAlert  // set when security posture regressed since last audit
+	DriftAlerts  []DriftAlert // set when security posture regressed since last audit
 	OverallScore int
 	AIInsights   *AIInsights
 	Error        string

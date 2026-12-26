@@ -63,13 +63,13 @@ IMMUNITY RULE: You are strictly forbidden from recommending a ban or block for a
 
 // aiResponseDTO mirrors the JSON the model is instructed to return.
 type aiResponseDTO struct {
-	Thought              string                        `json:"thought"`
-	Summary              string                        `json:"summary"`
-	Severity             int                           `json:"severity"`
-	Correlations         []string                      `json:"correlations"`
-	ShadowAPIs           []shadowAPIDTO                `json:"shadow_apis"`
-	AggressivityAnalysis []aggressivityDTO             `json:"aggressivity_analysis"`
-	RouterInsights       map[string]routerInsightDTO   `json:"router_insights"`
+	Thought              string                      `json:"thought"`
+	Summary              string                      `json:"summary"`
+	Severity             int                         `json:"severity"`
+	Correlations         []string                    `json:"correlations"`
+	ShadowAPIs           []shadowAPIDTO              `json:"shadow_apis"`
+	AggressivityAnalysis []aggressivityDTO           `json:"aggressivity_analysis"`
+	RouterInsights       map[string]routerInsightDTO `json:"router_insights"`
 }
 
 type shadowAPIDTO struct {
