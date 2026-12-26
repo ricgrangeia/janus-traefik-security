@@ -39,6 +39,21 @@ func SuspectSource(analyzer *logs.TrafficAnalyzer, rule domain.SuspectRule, exem
 // hasNewSuspect reports whether current has an IP that is not in previous.
 func hasNewSuspect(previous, current []domain.SuspectIP) bool {
 	return slices.ContainsFunc(current, func(c domain.SuspectIP) bool {
-		return !slices.ContainsFunc(previous, func(p domain.SuspectIP) bool { return p.IP == c.IP })
+		return !containsIP(previous, c.IP)
 	})
+}
+
+// stillPresent returns the previous suspects that are also in current.
+func stillPresent(previous, current []domain.SuspectIP) []domain.SuspectIP {
+	var out []domain.SuspectIP
+	for _, p := range previous {
+		if containsIP(current, p.IP) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func containsIP(suspects []domain.SuspectIP, ip string) bool {
+	return slices.ContainsFunc(suspects, func(s domain.SuspectIP) bool { return s.IP == ip })
 }

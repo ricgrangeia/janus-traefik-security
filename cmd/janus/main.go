@@ -29,6 +29,7 @@ import (
 	"github.com/janus-project/janus/internal/infrastructure/storage"
 	"github.com/janus-project/janus/internal/infrastructure/telegram"
 	traefikinfra "github.com/janus-project/janus/internal/infrastructure/traefik"
+	"github.com/janus-project/janus/internal/pulse"
 	"github.com/janus-project/janus/internal/security"
 	janusWeb "github.com/janus-project/janus/internal/web"
 	"github.com/janus-project/janus/internal/web/api"
@@ -183,6 +184,8 @@ func main() {
 		notifier = telegram.NewNotifier(cfg.TelegramToken, cfg.TelegramChatID).WithBaseURL(cfg.TelegramAPIURL)
 	}
 
+	pulseMonitor := pulse.NewMonitor(cfg.AlertThreshold)
+
 	// ── Optional AI worker + consult service ─────────────────────────────
 	var (
 		aiWorker   *app.AIAuditWorker
@@ -196,7 +199,7 @@ func main() {
 			WithProtectedIPs(whitelist.List)
 		aiWorker = app.NewAIAuditWorker(
 			client, auditor, analyst,
-			cfg.AlertThreshold, cfg.AIAuditInterval, cfg.AITracePath,
+			pulseMonitor, cfg.AIAuditInterval, cfg.AITracePath,
 		)
 		if historyRepo != nil {
 			aiWorker.WithStorage(historyRepo)
@@ -386,7 +389,7 @@ func main() {
 		StaticFS:        sub,
 		Guard:           guard,
 		Notifier:        notifier,
-		AlertThreshold:  cfg.AlertThreshold,
+		Pulse:           pulseMonitor,
 		AIEnabled:       cfg.VLLMEnabled,
 	}
 
@@ -407,6 +410,7 @@ func main() {
 		}()
 	}
 
+	startWorker("pulse", func(ctx context.Context) { pulseMonitor.Run(ctx, client.FetchMetrics) })
 	if aiWorker != nil {
 		startWorker("ai-audit", aiWorker.Run)
 	}

@@ -1,6 +1,6 @@
 # Janus — Traefik Security Bridge
 
-> **Version:** 1.2.0 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
+> **Version:** 1.2.1 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
 
 Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the gap between **DevOps** (who configures the proxy) and **Developers** (who need to understand what is exposed and how). It surfaces security gaps, detects active attacks, blocks hostile IPs, and delivers AI-powered threat intelligence — all from a single embedded dashboard.
 
@@ -36,7 +36,7 @@ Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls
 ### Dashboard
 - Security Score ring gauge (0–100, color-coded)
 - Router red-flag cards sorted worst-first, each with issues, policy violations, AI reasoning, and a "📋 Copy Fix" button
-- Pulse Monitor: error-rate bars per service
+- Pulse Monitor: error rate per service over the last 5 minutes (from 20 requests up)
 - Janus-AI section: executive summary, chain-of-thought, shadow APIs, bot-scan alerts with "🚫 Block" buttons
 - Configuration drift orange banner
 - Intelligence History: sparkline + sortable audit table
@@ -82,8 +82,8 @@ Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls
 
 ```bash
 # 1. Clone
-git clone https://github.com/janus-project/janus.git
-cd janus
+git clone https://github.com/ricgrangeia/janus-traefik-security.git
+cd janus-traefik-security
 
 # 2. Copy and review environment config
 cp .env.example .env
@@ -225,7 +225,7 @@ janus/
 ├── Dockerfile                     # Multi-stage → scratch image
 ├── docker-compose.yml             # Joins proxy-network + ai-network
 ├── .env.example                   # All environment variables documented
-├── VERSION                        # SemVer (currently 1.2.0)
+├── VERSION                        # SemVer (currently 1.2.1)
 ├── CHANGELOG.md                   # Full release history
 ├── configs/
 │   └── policies.json              # Default security policies (embedded)

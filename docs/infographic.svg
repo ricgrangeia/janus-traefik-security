@@ -15,7 +15,7 @@
 
   <!-- Title -->
   <text x="450" y="36" text-anchor="middle" fill="#e2e8f0" font-size="20" font-weight="bold" letter-spacing="2">JANUS — TRAEFIK SECURITY BRIDGE</text>
-  <text x="450" y="54" text-anchor="middle" fill="#6366f1" font-size="11" letter-spacing="1">v1.2.0 · AI-Powered Active Defense Sidecar</text>
+  <text x="450" y="54" text-anchor="middle" fill="#6366f1" font-size="11" letter-spacing="1">v1.2.1 · AI-Powered Active Defense Sidecar</text>
 
   <!-- ── TRAEFIK (left) ── -->
   <rect x="30" y="80" width="160" height="220" rx="8" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
@@ -194,5 +194,5 @@
   <text x="330" y="612" fill="#f59e0b" font-size="8">-- alert</text>
   <text x="395" y="612" fill="#10b981" font-size="8">-- persist</text>
   <text x="460" y="612" fill="#6366f1" font-size="8">-- serve</text>
-  <text x="680" y="612" fill="#475569" font-size="8">github.com/janus-project/janus</text>
+  <text x="680" y="612" fill="#475569" font-size="8">github.com/ricgrangeia/janus-traefik-security</text>
 </svg>

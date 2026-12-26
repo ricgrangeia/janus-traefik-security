@@ -12,6 +12,7 @@ import (
 	"github.com/janus-project/janus/internal/infrastructure/logs"
 	"github.com/janus-project/janus/internal/infrastructure/telegram"
 	traefikinfra "github.com/janus-project/janus/internal/infrastructure/traefik"
+	"github.com/janus-project/janus/internal/pulse"
 	"github.com/janus-project/janus/internal/security"
 )
 
@@ -101,7 +102,7 @@ func TestNewSuspectTriggersAnalysis(t *testing.T) {
 
 	var suspects []domain.SuspectIP
 	analyst := &countingAnalyst{}
-	w := NewAIAuditWorker(traefikinfra.NewClient(srv.URL), security.NewAuditor(), analyst, 0.1, time.Minute, "").
+	w := NewAIAuditWorker(traefikinfra.NewClient(srv.URL), security.NewAuditor(), analyst, pulse.NewMonitor(0.1), time.Minute, "").
 		WithSuspects(func() []domain.SuspectIP { return suspects })
 
 	for _, step := range []struct {
@@ -114,6 +115,7 @@ func TestNewSuspectTriggersAnalysis(t *testing.T) {
 		{"new attacker", []string{"198.51.100.1"}, 2},
 		{"same attacker", []string{"198.51.100.1"}, 2},
 		{"attacker gone", nil, 2},
+		{"attacker returns", []string{"198.51.100.1"}, 3},
 	} {
 		suspects = nil
 		for _, ip := range step.ips {
@@ -123,5 +125,44 @@ func TestNewSuspectTriggersAnalysis(t *testing.T) {
 		if analyst.calls != step.calls {
 			t.Fatalf("%s: %d AI calls, want %d", step.name, analyst.calls, step.calls)
 		}
+	}
+}
+
+// blockingAnalyst blocks the first suspect, as a severity 10 analysis does.
+type blockingAnalyst struct{ calls int }
+
+func (b *blockingAnalyst) Analyze(r domain.AuditReport, s domain.NetworkSnapshot) (domain.AuditReport, error) {
+	b.calls++
+	r.AIInsights = &domain.AIInsights{Severity: 10}
+	if len(s.Suspects) > 0 {
+		r.AIInsights.AggressivityAlerts = []domain.AggressivityAlert{{Assessment: "bot_scan", SuspectedIP: s.Suspects[0].IP}}
+	}
+	return r, nil
+}
+
+// The block starts and ends between two cycles, so no cycle sees the attacker away.
+func TestAttackerIsBlockedAgainAfterShortBlock(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+
+	const ip = "198.51.100.1"
+	shield := newTestShield(t)
+	analyst := &blockingAnalyst{}
+	w := NewAIAuditWorker(traefikinfra.NewClient(srv.URL), security.NewAuditor(), analyst, pulse.NewMonitor(0.1), time.Hour, "").
+		WithShield(shield, 10).
+		WithSuspects(func() []domain.SuspectIP { return []domain.SuspectIP{{IP: ip}} })
+
+	w.runOnce()
+	if !shield.IsBlocked(ip) {
+		t.Fatal("attacker not blocked the first time")
+	}
+	if err := shield.UnblockIP(ip, domain.ShieldOriginManual); err != nil {
+		t.Fatal(err)
+	}
+	w.runOnce()
+	if !shield.IsBlocked(ip) {
+		t.Errorf("returning attacker not blocked again (%d AI calls)", analyst.calls)
 	}
 }

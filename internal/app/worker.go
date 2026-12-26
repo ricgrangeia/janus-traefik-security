@@ -51,7 +51,7 @@ type AIAuditWorker struct {
 	client    *traefikinfra.Client
 	auditor   domain.Auditor
 	analyst   domain.AIAnalyst
-	threshold float64
+	pulse     *pulse.Monitor
 	interval  time.Duration
 	tracePath string
 
@@ -66,7 +66,7 @@ type AIAuditWorker struct {
 	mu           sync.RWMutex
 	latest       *domain.AIInsights // nil until first successful AI run
 	lastCtxHash  string             // last input hash sent to the LLM
-	lastSuspects []domain.SuspectIP // suspects of the last completed analysis
+	lastSuspects []domain.SuspectIP // suspects already analysed that are still active and not blocked
 }
 
 // NewAIAuditWorker creates a worker. tracePath is the JSONL trace file path
@@ -76,7 +76,7 @@ func NewAIAuditWorker(
 	client *traefikinfra.Client,
 	auditor domain.Auditor,
 	analyst domain.AIAnalyst,
-	threshold float64,
+	pulseMonitor *pulse.Monitor,
 	interval time.Duration,
 	tracePath string,
 ) *AIAuditWorker {
@@ -84,7 +84,7 @@ func NewAIAuditWorker(
 		client:            client,
 		auditor:           auditor,
 		analyst:           analyst,
-		threshold:         threshold,
+		pulse:             pulseMonitor,
 		interval:          interval,
 		tracePath:         tracePath,
 		threatSeverityMin: 8,
@@ -182,7 +182,7 @@ func (w *AIAuditWorker) runOnce() {
 	var pulseAlerts []domain.PulseAlert
 	if overview != nil && overview.Features.Metrics != "" {
 		if metricsText, err := w.client.FetchMetrics(); err == nil {
-			pulseAlerts = pulse.Analyze(metricsText, w.threshold)
+			pulseAlerts = w.pulse.Observe(metricsText)
 		}
 	}
 
@@ -197,11 +197,13 @@ func (w *AIAuditWorker) runOnce() {
 	// saves tokens during stable periods. Always run the first cycle. A suspect the last
 	// analysis did not see is a change; one that left is not.
 	ctxHash := llm.ContextHash(report, snapshot)
-	w.mu.RLock()
+	w.mu.Lock()
+	// Whoever left the list is new again if they return, whatever happens to this cycle.
+	w.lastSuspects = stillPresent(w.lastSuspects, snapshot.Suspects)
 	prevHash := w.lastCtxHash
 	prevInsights := w.latest
 	prevSuspects := w.lastSuspects
-	w.mu.RUnlock()
+	w.mu.Unlock()
 	if prevHash != "" && prevHash == ctxHash && prevInsights != nil && !hasNewSuspect(prevSuspects, snapshot.Suspects) {
 		slog.Info("AI audit skipped — no config or alert change", "elapsed_ms", time.Since(start).Milliseconds())
 		refreshed := *prevInsights
@@ -246,8 +248,23 @@ func (w *AIAuditWorker) runOnce() {
 	w.mu.Lock()
 	w.latest = ai
 	w.lastCtxHash = ctxHash
-	w.lastSuspects = snapshot.Suspects
+	w.lastSuspects = w.withoutBlocked(snapshot.Suspects)
 	w.mu.Unlock()
+}
+
+// withoutBlocked leaves out the IPs that are now blocked, so that a block shorter than the
+// audit interval does not hide the attacker's return.
+func (w *AIAuditWorker) withoutBlocked(suspects []domain.SuspectIP) []domain.SuspectIP {
+	if w.shield == nil {
+		return suspects
+	}
+	var out []domain.SuspectIP
+	for _, s := range suspects {
+		if !w.shield.IsBlocked(s.IP) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // saveHistory persists a summary to the configured store.

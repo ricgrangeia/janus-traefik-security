@@ -3,8 +3,6 @@
 package logs
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -143,41 +141,36 @@ func (t *AccessLogTailer) poll() {
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return
 	}
-	raw, _ := io.ReadAll(f)
-	if len(raw) == 0 {
-		return
-	}
-	newOffset := offset + int64(len(raw))
-
 	type pending struct {
 		ip  string
 		hit HitRecord
 	}
 	var added []pending
 
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
+	consumed, err := readLines(f, func(line []byte) {
 		var e traefikEntry
 		if json.Unmarshal(line, &e) != nil {
-			continue
+			return
 		}
 		if e.DownstreamStatus != 403 {
-			continue
+			return
 		}
 		ip := extractIP(e.ClientAddr)
 		if ip == "" {
-			continue
+			return
 		}
 		ts := parseTime(e.StartUTC, e.Time)
-		added = append(added, pending{ip, HitRecord{Time: ts, Path: e.RequestPath, Method: e.RequestMethod}})
+		added = append(added, pending{ip, HitRecord{Time: ts, Path: clip(e.RequestPath, maxPathLen), Method: clip(e.RequestMethod, maxMethodLen)}})
+	})
+	if err != nil {
+		slog.Warn("access-log tailer: read", "err", err)
+	}
+	if consumed == 0 {
+		return
 	}
 
 	t.mu.Lock()
-	t.offset = newOffset
+	t.offset = offset + consumed
 	for _, a := range added {
 		rec := append(t.hits[a.ip], a.hit)
 		if len(rec) > maxHitsPerIP {

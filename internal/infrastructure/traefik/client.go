@@ -67,6 +67,13 @@ func (c *Client) FetchMetrics() (string, error) {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode != http.StatusOK {
+		return "", domain.InfrastructureError{
+			Sentinel: domain.ErrTraefikBadData,
+			Cause:    fmt.Errorf("GET /metrics: status %d", resp.StatusCode),
+		}
+	}
+
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", domain.InfrastructureError{

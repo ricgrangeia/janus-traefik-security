@@ -6,6 +6,21 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.1] — 2026-12-26
+
+### Fixed
+
+- The AI audit did not analyse an attacker again when they returned after a block
+- The Pulse Monitor used Traefik's totals since it started; it now shows the last 5 minutes, for services with at least 20 requests in that period
+- An access log line read while Traefik was still writing it was lost
+- The README pointed to a repository that is not this one
+
+### Security
+
+- One request with a very long URL made Janus skip the rest of the access log lines read with it. Long URLs are now read, and cut to 2 KB in memory
+
+---
+
 ## [1.2.0] — 2026-12-25
 
 ### Added

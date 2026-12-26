@@ -1,8 +1,6 @@
 package logs
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -417,33 +415,29 @@ func (a *TrafficAnalyzer) poll() {
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return
 	}
-	raw, _ := io.ReadAll(f)
-	if len(raw) == 0 {
-		return
-	}
-	newOffset := offset + int64(len(raw))
-
 	var updates []parsedRequest
-
-	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if len(line) == 0 {
-			continue
-		}
+	consumed, err := readLines(f, func(line []byte) {
 		var e analyzerEntry
 		if json.Unmarshal(line, &e) != nil {
-			continue
+			return
 		}
 		ip := extractIP(e.ClientAddr)
 		if ip == "" {
-			continue
+			return
 		}
 		ts := parseTime(e.StartUTC, e.Time)
 		updates = append(updates, parsedRequest{
-			ip: ip, status: e.DownstreamStatus, method: e.RequestMethod, path: e.RequestPath,
-			router: e.RouterName, ua: e.UserAgent, ts: ts, noService: e.ServiceName == "",
+			ip: ip, status: e.DownstreamStatus,
+			method: clip(e.RequestMethod, maxMethodLen), path: clip(e.RequestPath, maxPathLen),
+			router: e.RouterName, ua: clip(e.UserAgent, domain.MaxUserAgentLen),
+			ts: ts, noService: e.ServiceName == "",
 		})
+	})
+	if err != nil {
+		slog.Warn("traffic analyzer: read", "err", err)
+	}
+	if consumed == 0 {
+		return
 	}
 
 	// Checked before taking the lock: the Shield calls Forget and has a lock of its own.
@@ -456,7 +450,7 @@ func (a *TrafficAnalyzer) poll() {
 
 	cutoff := time.Now().UTC().Add(-retentionPeriod)
 	a.mu.Lock()
-	a.offset = newOffset
+	a.offset = offset + consumed
 	for _, u := range counted {
 		if u.ts.Before(cutoff) || !u.ts.After(a.forgotten[u.ip]) {
 			continue

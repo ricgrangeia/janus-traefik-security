@@ -48,8 +48,8 @@ type Server struct {
 	Guard           *auth.Guard
 	Notifier        *telegram.Notifier // optional — for IP_UNBLOCKED alerts on manual unblock
 
-	AlertThreshold float64
-	AIEnabled      bool
+	Pulse     *pulse.Monitor
+	AIEnabled bool
 
 	reportCache struct {
 		mu   sync.RWMutex
@@ -226,7 +226,7 @@ func (s *Server) buildStatus(
 	resp.MetricsEnabled = metricsEnabled
 	if metricsEnabled {
 		if metricsText, err := s.Client.FetchMetrics(); err == nil {
-			pulseAlerts = pulse.Analyze(metricsText, s.AlertThreshold)
+			pulseAlerts = s.Pulse.Observe(metricsText)
 		}
 	}
 
