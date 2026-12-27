@@ -6,6 +6,22 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.0] — 2026-12-27
+
+### Added
+
+- The authenticator code is turned on and off in the dashboard ("🔐 Login code"), with the QR code as an image. `JANUS_TOTP_SECRET` still works and takes precedence
+- The options of a site warn about other routes that may serve it without them (`HostRegexp()`, or no domain)
+- The dashboard warns when it has no password
+
+### Fixed
+
+- Cloudflare addresses could be blocked automatically without the GeoLite2-ASN database, shutting out visitors. Its ranges are now built in, and blocking one by hand asks for confirmation
+- With an authenticator key but no password hash the dashboard was open; now nobody can sign in until the hash is set
+- The README did not say that a login added to a site while Janus is down does not count until it is back, how to remove Janus, or that visitors behind Cloudflare share the request limit
+
+---
+
 ## [1.4.0] — 2026-12-27
 
 ### Added

@@ -66,6 +66,12 @@
         ↻ Now
       </button>
       <button
+        id="totp-btn"
+        onclick="openTOTP()"
+        class="text-xs px-3 py-1.5 rounded border border-gray-700 hover:bg-gray-800 transition text-gray-300 hidden">
+        🔐 Login code
+      </button>
+      <button
         id="signout-btn"
         onclick="signOut()"
         class="text-xs px-3 py-1.5 rounded border border-gray-700 hover:bg-gray-800 transition text-gray-300 hidden">
@@ -79,7 +85,8 @@
     try {
       const res = await fetch('/api/auth/status');
       const s = await res.json();
-      if (s.enabled) document.getElementById('signout-btn').classList.remove('hidden');
+      if (!s.enabled) document.getElementById('open-banner').classList.remove('hidden');
+      if (s.enabled) for (const id of ['signout-btn', 'totp-btn']) document.getElementById(id).classList.remove('hidden');
     } catch {}
   })();
   async function signOut() {
@@ -116,6 +123,11 @@
 
 <!-- ── Main ───────────────────────────────────────────────────────────── -->
 <main class="max-w-7xl mx-auto px-6 py-8 space-y-10">
+
+  <!-- Shown when the dashboard has no password -->
+  <div id="open-banner" class="hidden rounded-lg bg-red-950 border border-red-800 px-4 py-3 text-red-300 text-sm">
+    ⚠ This dashboard has no password: anyone who reaches it controls Janus. Set <code>JANUS_ADMIN_PASSWORD_HASH</code>.
+  </div>
 
   <!-- Error banner (hidden by default) -->
   <div id="error-banner" class="hidden rounded-lg bg-red-950 border border-red-800 px-4 py-3 text-red-300 text-sm"></div>
@@ -514,6 +526,7 @@
           <option value="normal">Normal — 50 per second</option>
           <option value="relaxed">Relaxed — 100 per second (Nextcloud, photos, file sync)</option>
         </select>
+        <span class="block text-gray-600 mt-1">Behind the Cloudflare proxy, many visitors share one address and so share this limit.</span>
       </label>
       <label class="block">
         <span class="text-gray-400 font-semibold">Who can enter</span>
@@ -528,8 +541,34 @@
         <p class="text-amber-500 mt-1">Everyone else gets a 403, you included if your IP is not here. Does not work on domains behind the Cloudflare proxy.</p>
       </div>
       <p id="site-state" class="text-gray-500"></p>
+      <p id="site-uncovered" class="hidden text-amber-500 break-words"></p>
       <p id="site-result" class="hidden" role="status"></p>
       <button id="site-save" type="submit" class="px-4 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white font-semibold transition">Save</button>
+    </form>
+  </div>
+</div>
+
+<!-- ════════ Login Code Modal ═════════════════════════════════════════════ -->
+<div id="totp-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70">
+  <div class="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-md mx-4 max-h-[90vh] flex flex-col shadow-2xl">
+    <div class="flex items-start justify-between gap-3 px-5 py-3 border-b border-gray-800 shrink-0">
+      <p class="text-sm font-semibold text-white">Authenticator code at login</p>
+      <button id="totp-close" aria-label="Close" class="text-gray-600 hover:text-white text-xl leading-none px-1">×</button>
+    </div>
+    <form id="totp-form" class="overflow-y-auto px-5 py-4 text-xs space-y-4">
+      <p id="totp-text" class="text-gray-400"></p>
+      <div id="totp-setup" class="hidden space-y-3">
+        <img id="totp-qr" alt="QR code for the authenticator app" class="mx-auto rounded bg-white" />
+        <p class="text-gray-500">Cannot scan it? Type this key into the app:</p>
+        <p id="totp-secret" class="select-all break-all text-center text-sm text-white bg-gray-800 rounded px-3 py-2"></p>
+      </div>
+      <label id="totp-code-box" class="hidden">
+        <span class="text-gray-400 font-semibold">Code shown by the app</span>
+        <input id="totp-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456"
+          class="mt-1 w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white tracking-widest placeholder-gray-600 focus:outline-none focus:border-indigo-500" />
+      </label>
+      <p id="totp-result" class="hidden" role="status"></p>
+      <button id="totp-save" type="submit" class="hidden px-4 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white font-semibold transition"></button>
     </form>
   </div>
 </div>
@@ -1228,6 +1267,7 @@ async function openSiteOptions(router) {
   siteEl('title').textContent = router;
   siteEl('routers').textContent = '';
   siteEl('state').textContent = 'Loading…';
+  siteEl('uncovered').classList.add('hidden');
   siteResult('');
   siteEl('save').disabled = true; // until the current options are known
   siteEl('modal').classList.replace('hidden', 'flex');
@@ -1269,6 +1309,11 @@ function showSiteState(d) {
   siteEl('state').textContent = !d.has_rules ? 'No rules in Traefik for this site.'
     : d.active ? '✓ Traefik is applying these rules.'
     : '⏳ Traefik is not applying these rules yet.';
+  const gap = !d.has_domain ? 'This route has no Host() rule: other routes may serve the same address without these options.'
+    : d.uncovered.length ? '⚠ These routes may also serve this site, and the options do not apply to them: ' + d.uncovered.join(', ')
+    : '';
+  siteEl('uncovered').textContent = gap;
+  siteEl('uncovered').classList.toggle('hidden', !gap);
 }
 
 async function saveSiteOptions() {
@@ -2342,18 +2387,30 @@ function formatIn(d) {
   return `in ${Math.floor(s / 86400)}d`;
 }
 
+// Asks Janus to block ip; a Cloudflare address needs a confirmation. Throws when it is not blocked.
+async function requestBlock(ip) {
+  const send = async query => {
+    const res = await fetch('/api/v1/shield/block' + query, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip }),
+    });
+    return { res, data: await res.json().catch(() => ({})) };
+  };
+  let { res, data } = await send('');
+  if (data.needs_confirm) {
+    if (!confirm(`${ip}: ${data.error}. Block it anyway?`)) throw new Error('not blocked');
+    ({ res, data } = await send('?force=true'));
+  }
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+}
+
 async function blockIP(ip, btn) {
   const orig = btn.textContent;
   btn.disabled = true;
   btn.textContent = '…';
   try {
-    const res = await fetch('/api/v1/shield/block', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ip }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    await requestBlock(ip);
     btn.textContent = '✓ Blocked';
     btn.className = btn.className.replace('bg-red-900', 'bg-emerald-900').replace('text-red-300', 'text-emerald-300');
     btn.disabled = true;
@@ -2402,13 +2459,7 @@ async function manualBlock() {
 
   result.textContent = 'Blocking…';
   try {
-    const res = await fetch('/api/v1/shield/block', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ip }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+    await requestBlock(ip);
     result.textContent = `✓ ${ip} is now blocked.`;
     result.classList.add('text-emerald-400');
     input.value = '';
@@ -2550,9 +2601,86 @@ function resetCountdown() {
   }, 1000);
 }
 
+// ── Login code (authenticator app) ───────────────────────────────────────
+const totpEl = id => document.getElementById('totp-' + id);
+let totpAction = ''; // 'enable' or 'disable'
+
+function initTOTP() {
+  totpEl('close').addEventListener('click', closeTOTP);
+  totpEl('modal').addEventListener('click', e => { if (e.target === totpEl('modal')) closeTOTP(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeTOTP(); });
+  totpEl('form').addEventListener('submit', e => { e.preventDefault(); submitTOTP(); });
+}
+
+function closeTOTP() {
+  totpEl('modal').classList.replace('flex', 'hidden');
+  totpEl('qr').removeAttribute('src');
+  totpEl('secret').textContent = '';
+}
+
+function totpResult(message, ok) {
+  totpEl('result').textContent = message;
+  totpEl('result').className = message ? (ok ? 'text-emerald-400' : 'text-red-400') : 'hidden';
+}
+
+// Shows the window with a text and, when there is an action, the code field and its button.
+function showTOTP(text, action) {
+  totpAction = action;
+  totpEl('text').textContent = text;
+  totpEl('setup').classList.toggle('hidden', action !== 'enable');
+  totpEl('code-box').className = action ? 'block' : 'hidden';
+  totpEl('save').classList.toggle('hidden', !action);
+  totpEl('save').textContent = action === 'enable' ? 'Turn on' : 'Turn off';
+  totpEl('code').value = '';
+}
+
+async function openTOTP() {
+  showTOTP('Loading…', '');
+  totpResult('');
+  totpEl('modal').classList.replace('hidden', 'flex');
+  try {
+    const state = await siteRequest('/api/v1/totp');
+    if (!state.editable) {
+      showTOTP(state.enabled ? 'On. It is set by JANUS_TOTP_SECRET, so it can only be changed there.' : 'Not available on this instance.', '');
+    } else if (state.enabled) {
+      showTOTP('On. The login asks for the password and a code. To turn it off, type a code.', 'disable');
+    } else {
+      const setup = await siteRequest('/api/v1/totp/setup', { method: 'POST' });
+      totpEl('qr').src = setup.qr;
+      totpEl('secret').textContent = setup.secret.match(/.{1,4}/g).join(' ');
+      showTOTP('Off. Scan this with Bitwarden Authenticator or another app, and type the code it shows.', 'enable');
+    }
+  } catch (e) {
+    showTOTP('', '');
+    totpResult(e.message, false);
+  }
+}
+
+async function submitTOTP() {
+  if (!totpAction) return;
+  const action = totpAction;
+  totpEl('save').disabled = true;
+  totpResult('');
+  try {
+    await siteRequest('/api/v1/totp/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: totpEl('code').value }),
+    });
+    showTOTP(action === 'enable' ? 'From now on, the login asks for the password and a code.' : 'The login asks only for the password.', '');
+    totpResult(action === 'enable' ? 'Turned on.' : 'Turned off.', true);
+  } catch (e) {
+    totpEl('code').value = '';
+    totpResult(e.message, false);
+  } finally {
+    totpEl('save').disabled = false;
+  }
+}
+
 // ── Boot ─────────────────────────────────────────────────────────────────
 initAccessFilters();
 initSiteOptions();
+initTOTP();
 window.addEventListener('hashchange', openAccessFromHash);
 openAccessFromHash();
 refresh();

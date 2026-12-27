@@ -158,6 +158,8 @@ type SiteState struct {
 	domain.Site
 	Options domain.SiteOptions
 	Active  bool // false also when there is nothing to enforce
+
+	Uncovered []string // other routers that may serve its domains without the options
 }
 
 // Site returns the site that router belongs to.
@@ -170,10 +172,11 @@ func (s *SiteService) Site(router string) (SiteState, error) {
 	if err != nil {
 		return SiteState{}, err
 	}
-	for _, site := range domain.GroupSites(traefikinfra.ToSnapshot(raw, nil, true).Routers) {
+	routers := traefikinfra.ToSnapshot(raw, nil, true).Routers
+	for _, site := range domain.GroupSites(routers) {
 		if slices.ContainsFunc(site.Routers, func(r domain.Router) bool { return r.Name == router }) {
 			o := options.For(site.Keys)
-			return SiteState{Site: site, Options: o, Active: enforced(site, o)}, nil
+			return SiteState{Site: site, Options: o, Active: enforced(site, o), Uncovered: site.Uncovered(routers)}, nil
 		}
 	}
 	return SiteState{}, ErrUnknownRouter

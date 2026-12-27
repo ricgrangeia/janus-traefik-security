@@ -71,7 +71,7 @@ services:
       JANUS_WHITELIST_PATH: ${JANUS_WHITELIST_PATH:-/app/data/whitelist.json}
       # Dashboard auth — generate hash with: docker compose run --rm janus hash-password
       JANUS_ADMIN_PASSWORD_HASH: ${JANUS_ADMIN_PASSWORD_HASH}
-      # Second login step — generate it with: docker compose run --rm janus totp-setup
+      # Second login step. Empty = turn it on in the dashboard ("Login code").
       JANUS_TOTP_SECRET: ${JANUS_TOTP_SECRET:-}
       # Optional bearer token for scripted API access (Authorization: Bearer ...).
       JANUS_API_TOKEN: ${JANUS_API_TOKEN:-}

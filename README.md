@@ -1,7 +1,7 @@
 # Janus — Traefik Security Bridge
 
 [![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.4.0-6366f1)
+![Version](https://img.shields.io/badge/version-1.5.0-6366f1)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -141,16 +141,15 @@ There is one administrator, with a password and an optional second step.
 
 It works with Bitwarden Authenticator and other apps of 6-digit codes (TOTP).
 
-```bash
-docker compose run --rm janus totp-setup   # shows a QR code and a line for .env
-# scan the code, paste the JANUS_TOTP_SECRET=... line into .env, and then:
-docker compose up -d
-```
+1. In the dashboard, open **🔐 Login code**, at the top.
+2. Scan the QR code with the app, or type the key into it.
+3. Type the code the app shows and choose **Turn on**.
 
 - Each code works only once and changes every 30 seconds, so the clock of the server must be right.
 - After the right password, 5 wrong codes close the login to everyone for 15 minutes. Restarting Janus opens it.
-- **Lost the phone?** Empty `JANUS_TOTP_SECRET` and run `docker compose up -d` again.
-- With your own compose file, add `JANUS_TOTP_SECRET: ${JANUS_TOTP_SECRET:-}` to `environment`.
+- **Lost the phone?** Delete `/opt/janus/data/totp_secret` on the server and restart Janus.
+
+To set it by configuration instead, `docker compose run --rm janus totp-setup` gives a `JANUS_TOTP_SECRET=...` line for `.env`. The dashboard then cannot change it; if you lose the phone, empty it and run `docker compose up -d`.
 
 ### Good to know
 
@@ -184,17 +183,18 @@ Traefik refuses the blocked IPs on every site of the `websecure` entrypoint. If 
 
 - **Manual blocks** are permanent until you remove them.
 - **Automatic blocks** start at 30 minutes and grow with each repeat within 24 hours, up to 24 hours. They need the AI server, and only reach IPs that the access log shows misbehaving.
-- **Trusted IPs** are never blocked.
+- **Trusted IPs** are never blocked, and Cloudflare addresses never automatically.
 - While Janus is down there are no new blocks, and the temporary ones last until it is back.
 
-> ⚠ **Behind Cloudflare or another proxy**, Traefik sees the address of the proxy and not the visitor's. Do not block those addresses, and do not limit those sites to a list of IPs: you would shut out real visitors.
+> ⚠ **Behind Cloudflare or another proxy**, Traefik sees the address of the proxy and not the visitor's. Do not block those addresses, and do not limit those sites to a list of IPs: you would shut out real visitors. Many visitors also share one address there, and so share the request limit.
 
 ### Moving away from `janus-gate`
 
 Up to 1.2, blocking needed the `janus-gate@file` middleware, with which Traefik asks Janus before every request. It still works, but the sites that use it stop while Janus is down. To stop depending on it:
 
-1. Update Janus and block a test IP. The Shield tab must say "refused by Traefik on every HTTPS site".
-2. Remove `janus-gate@file` from Traefik (`--entrypoints.websecure.http.middlewares=janus-gate@file`) and from the labels of the sites, and recreate those containers.
+1. Before updating, review the blocked IPs: old blocks start to apply to every HTTPS site.
+2. Update Janus and block a test IP. The Shield tab must say "refused by Traefik on every HTTPS site".
+3. Remove `janus-gate@file` from Traefik (`--entrypoints.websecure.http.middlewares=janus-gate@file`) and from the labels of the sites, and recreate those containers.
 
 To go back, add it again. HTTP entrypoints that serve sites without redirecting to HTTPS still need it.
 
@@ -208,12 +208,20 @@ The "⚙ Options" button of each route applies to every route of the same domain
 - **Request limit per visitor:** normal (50 per second, bursts of 100) or relaxed (100 per second, bursts of 300).
 - **Who can enter:** everyone, or only some IPs and ranges.
 
+> ⚠ **Changes to a site made while Janus is down do not count until it is back.** With a limit or a list of IPs, Traefik goes on using Janus's copy of the routes. If you add a login to such a site in that time, **it stays open without the login**. Start Janus, or delete `janus-sites.yaml`, before relying on the change.
+
+The options follow the domains in `Host()`. A route that reaches the same site in another way, with `HostRegexp()` or without a domain, does not get them; the window warns you when there is one. Routes without `Host()` are treated as separate sites.
+
 <details>
 <summary><b>How it works</b></summary>
 
-For the limit and the IPs, Janus writes to `janus-sites.yaml` a copy of the routers of the site, with the extra rules and a priority one point higher. The copies follow changes to the originals within about 10 seconds; a change made while Janus is down only counts when it is back. Routers without a `Host()` rule are treated as separate sites.
+For the limit and the IPs, Janus writes to `janus-sites.yaml` a copy of the routers of the site, with the extra rules and a priority one point higher. The copies follow changes to the originals within about 10 seconds while Janus is up.
 
 </details>
+
+### Removing Janus
+
+Stopping the container is not enough, because Traefik keeps the rules. Remove `janus-gate@file` and `janus-admin-whitelist@file` from wherever you use them, and then delete `janus-sites.yaml` and `janus-middleware.yaml` from the rules directory.
 
 ---
 
@@ -227,7 +235,7 @@ Shows the country, city and operator of each IP, and is needed for the map and t
 2. Download `GeoLite2-City.mmdb` and `GeoLite2-ASN.mmdb`.
 3. Put both in `/opt/janus/data/` and restart Janus.
 
-The second one tells who operates the address, such as Amazon or Hetzner, which helps the AI not to mistake monitoring services for attackers. Without the files Janus still works and shows `--`.
+The second one tells who operates the address, such as Amazon or Hetzner, which keeps Google, Akamai and other large networks from being blocked automatically. Without the files Janus still works and shows `--`.
 
 ### AI
 
@@ -270,7 +278,8 @@ Everything is set with environment variables. The defaults are those of Janus it
 | Variable | Default | Description |
 | --- | --- | --- |
 | `JANUS_ADMIN_PASSWORD_HASH` | *(empty)* | Password hash, from `janus hash-password`. Empty = **dashboard open to anyone** |
-| `JANUS_TOTP_SECRET` | *(empty)* | Second step, from `janus totp-setup`. Empty = password only |
+| `JANUS_TOTP_SECRET` | *(empty)* | Second step set by configuration, from `janus totp-setup`. Empty = managed in the dashboard. Without a password hash, nobody can sign in |
+| `JANUS_TOTP_PATH` | `/app/data/totp_secret` | Where the dashboard keeps the key of the second step |
 | `JANUS_API_TOKEN` | *(empty)* | Token for scripts |
 
 ### Blocks and sites
@@ -345,7 +354,7 @@ Send `Authorization: Bearer <JANUS_API_TOKEN>`.
 | `GET` | `/api/v1/ai-insights` | Latest AI audit |
 | `GET` | `/api/v1/ai/consult` | Executive summary written by the AI |
 | `GET` | `/api/v1/shield` | Blocked IPs and their activity |
-| `POST` | `/api/v1/shield/block` | Block: `{"ip":"203.0.113.5"}` |
+| `POST` | `/api/v1/shield/block` | Block: `{"ip":"203.0.113.5"}`. A Cloudflare address also needs `?force=true` |
 | `POST` | `/api/v1/shield/unblock` | Unblock: `{"ip":"203.0.113.5"}` |
 | `GET` `POST` `DELETE` | `/api/v1/shield/admin-whitelist` | Admin allowlist; to change it, `{"ip":"203.0.113.5"}` |
 | `GET` `POST` `DELETE` | `/api/v1/intel/whitelist` | Trusted IPs; to change them, `{"ip":"203.0.113.5"}` |

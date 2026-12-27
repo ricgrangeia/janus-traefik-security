@@ -95,6 +95,9 @@ func ToSiteDTO(router string, s app.SiteState, warning string) SiteDTO {
 		HasRules: s.Options.HasRules(),
 		Active:   s.Active,
 		Warning:  warning,
+
+		HasDomain: s.HasDomain(),
+		Uncovered: append([]string{}, s.Uncovered...),
 	}
 	for _, r := range s.Routers {
 		dto.Routers = append(dto.Routers, r.Name)

@@ -95,6 +95,13 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("/api/v1/ai/consult", s.handleConsult)
 	protected.HandleFunc("/api/v1/ai-insights", s.handleAIInsights)
 
+	if s.Guard != nil {
+		protected.HandleFunc("GET /api/v1/totp", s.Guard.HandleTOTP)
+		protected.HandleFunc("POST /api/v1/totp/setup", s.Guard.HandleTOTPSetup)
+		protected.HandleFunc("POST /api/v1/totp/enable", s.Guard.HandleTOTPEnable)
+		protected.HandleFunc("POST /api/v1/totp/disable", s.Guard.HandleTOTPDisable)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /auth", s.handleAuth) // Traefik forwardAuth target — stays public
 	mux.Handle("GET /login.html", http.FileServer(http.FS(s.StaticFS)))
@@ -365,6 +372,13 @@ func (s *Server) handleShieldBlock(w http.ResponseWriter, r *http.Request) {
 	ip, err := decodeIP(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if domain.IsCloudflareIP(ip) && r.URL.Query().Get("force") != "true" {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":         "this address belongs to Cloudflare: blocking it shuts out many visitors of the sites behind it",
+			"needs_confirm": true,
+		})
 		return
 	}
 	if err := s.Shield.BlockIP(ip); err != nil {

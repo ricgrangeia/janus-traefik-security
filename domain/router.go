@@ -14,6 +14,7 @@ type Router struct {
 	IsHTTPS     bool // set by the infrastructure mapper based on entrypoint type
 	IsRedirect  bool // true when the router's sole purpose is HTTP→HTTPS redirection
 	Status      string
+	Priority    int64
 
 	Login              LoginKind // chosen by the administrator
 	ManagedMiddlewares []string  // enforced by Janus on a copy of this router, not set on it

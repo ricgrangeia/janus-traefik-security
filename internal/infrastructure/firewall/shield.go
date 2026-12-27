@@ -259,6 +259,9 @@ func (s *ShieldService) BlockIPAuto(ip string) (durationMin int, offenseCount in
 	if domain.IsInternalIP(ip) {
 		return 0, 0, fmt.Errorf("IP %s is internal and is only blocked manually", ip)
 	}
+	if domain.IsCloudflareIP(ip) {
+		return 0, 0, fmt.Errorf("IP %s belongs to Cloudflare and is only blocked manually", ip)
+	}
 	if s.immunity != nil && s.immunity(ip) {
 		slog.Info("[IMMUNITY] Prevented ban of protected IP", "ip", ip)
 		return 0, 0, fmt.Errorf("IP %s is protected and cannot be blocked", ip)
@@ -470,6 +473,13 @@ func (s *ShieldService) loadState() {
 				continue // skip already-expired entries
 			}
 			e.IP = domain.NormalizeIP(e.IP)
+			if domain.IsCloudflareIP(e.IP) {
+				if !e.IsPermanent() { // an automatic block, from before they were refused
+					slog.Warn("shield: automatic block of a Cloudflare address dropped", "ip", e.IP)
+					continue
+				}
+				slog.Warn("shield: a Cloudflare address is blocked — sites behind Cloudflare lose visitors", "ip", e.IP)
+			}
 			// Two spellings of one address may have been stored; a permanent block wins.
 			if other, ok := s.blocked[e.IP]; ok && other.IsPermanent() {
 				continue

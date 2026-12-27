@@ -84,7 +84,7 @@ func loginWithCode(g *Guard, remote, password, code string) *httptest.ResponseRe
 }
 
 func currentCode(g *Guard) string {
-	return totpCode(g.totp.key, time.Now().Unix()/totpPeriod)
+	return totpCode(g.second.verifier.key, time.Now().Unix()/totpPeriod)
 }
 
 func TestLoginNeedsPasswordAndCode(t *testing.T) {

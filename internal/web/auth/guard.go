@@ -35,8 +35,7 @@ type Guard struct {
 	trustedProxy func(ip string) bool // nil = X-Forwarded-For is never trusted
 	verify       func(password, hash string) bool
 	verifySlots  chan struct{} // limits simultaneous password checks
-	totp         *totpVerifier // nil = no second step
-	totpInvalid  bool          // a second step was asked for with an unusable secret
+	second       secondStep    // authenticator code asked for after the password
 }
 
 // NewGuard constructs a Guard. If passwordHash is empty, authentication is DISABLED
@@ -59,16 +58,12 @@ func (g *Guard) WithTrustedProxy(fn func(ip string) bool) *Guard {
 	return g
 }
 
-// RequireTOTP makes the login ask also for the code of an authenticator app.
-// With an invalid secret every login is refused, rather than going on without the code.
-func (g *Guard) RequireTOTP(secret string) error {
-	v, err := newTOTPVerifier(secret)
-	g.totp, g.totpInvalid = v, err != nil
-	return err
-}
-
 // Enabled reports whether authentication is active.
-func (g *Guard) Enabled() bool { return g.passwordHash != "" }
+func (g *Guard) Enabled() bool { return g.passwordHash != "" || g.PasswordMissing() }
+
+// PasswordMissing reports whether a code is asked for but there is no password. Whoever set
+// the code wants the dashboard closed, so it stays closed instead of open.
+func (g *Guard) PasswordMissing() bool { return g.passwordHash == "" && g.second.wanted.Load() }
 
 // Middleware wraps a handler, requiring a valid session cookie or bearer token.
 // Unauthenticated HTML-ish requests are redirected to /login.html; API requests get 401.
@@ -95,6 +90,10 @@ func (g *Guard) isAuthenticated(r *http.Request) bool {
 			}
 		}
 	}
+	return g.hasSession(r)
+}
+
+func (g *Guard) hasSession(r *http.Request) bool {
 	c, err := r.Cookie(CookieName)
 	if err != nil {
 		return false
@@ -120,15 +119,15 @@ func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !g.Enabled() {
+	if g.passwordHash == "" {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "authentication is not configured on this instance",
+			"error": "no password is configured — set JANUS_ADMIN_PASSWORD_HASH",
 		})
 		return
 	}
-	if g.totpInvalid {
+	if _, invalid := g.second.current(); invalid {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "JANUS_TOTP_SECRET is not valid — see the Janus log",
+			"error": "the authenticator key of Janus is not valid — see the Janus log",
 		})
 		return
 	}
@@ -153,14 +152,14 @@ func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		writeInvalidCredentials(w)
 		return
 	}
-	if g.totp != nil {
+	if totp, _ := g.second.current(); totp != nil {
 		// Whoever gets here knows the password, so changing address gives no new attempts.
 		if !g.attempts.take(codeAttempts) {
 			slog.Warn("login refused: too many wrong codes", "ip", ip)
 			writeTooManyAttempts(w)
 			return
 		}
-		if !g.totp.verify(body.Code) {
+		if !totp.verify(body.Code) {
 			slog.Warn("login failed: right password, wrong code", "ip", ip)
 			writeInvalidCredentials(w)
 			return
@@ -206,10 +205,11 @@ func (g *Guard) HandleLogout(w http.ResponseWriter, r *http.Request) {
 
 // HandleStatus lets the SPA check whether the current request is authenticated.
 func (g *Guard) HandleStatus(w http.ResponseWriter, r *http.Request) {
+	totp, _ := g.second.current()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":       g.Enabled(),
 		"authenticated": !g.Enabled() || g.isAuthenticated(r),
-		"totp":          g.totp != nil,
+		"totp":          totp != nil,
 	})
 }
 

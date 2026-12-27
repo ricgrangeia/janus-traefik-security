@@ -52,6 +52,7 @@ func mapRouters(raw *RawDataDTO) []domain.Router {
 			IsHTTPS:     hasSecureEntrypoint(r.EntryPoints),
 			IsRedirect:  isRedirectOnlyRouter(r, raw.Middlewares),
 			Status:      r.Status,
+			Priority:    r.Priority,
 
 			ManagedMiddlewares: managed[name],
 		})

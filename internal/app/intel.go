@@ -437,6 +437,10 @@ func (s *ThreatIntelService) applyAutoBlock(r *ThreatIntelReport) {
 			slog.Debug("Intel auto-block skipped — below hit-count gate", "ip", ip.IP, "hits", ip.Total, "min", s.minHits)
 			continue
 		}
+		if domain.IsCloudflareIP(ip.IP) { // known even without the ASN database
+			slog.Info("Intel auto-block skipped — Cloudflare address", "ip", ip.IP)
+			continue
+		}
 		if ip.ASN != 0 && s.asnAllowlist[ip.ASN] {
 			slog.Info("Intel auto-block skipped — ASN in allowlist (CDN/known-good)",
 				"ip", ip.IP, "asn", ip.ASN, "org", ip.Organization, "verdict", ip.Classification)

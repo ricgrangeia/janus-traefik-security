@@ -76,6 +76,7 @@ type config struct {
 	WhitelistPath       string
 	AdminPasswordHash   string
 	TOTPSecret          string
+	TOTPPath            string
 	APIToken            string
 	AutoWhitelistOwnIP  bool
 
@@ -268,7 +269,7 @@ func main() {
 	if aiWorker != nil && trafficAnalyzer != nil {
 		rule := domain.SuspectRule{MinHits: cfg.IntelAutoBlockMinHits, MinErrorRate: cfg.IntelAutoBlockMinErr}
 		aiWorker.WithSuspects(app.SuspectSource(trafficAnalyzer, rule, func(ip string) bool {
-			return domain.IsInternalIP(ip) || whitelist.Contains(ip) || shield.IsBlocked(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
+			return domain.IsInternalIP(ip) || domain.IsCloudflareIP(ip) || whitelist.Contains(ip) || shield.IsBlocked(ip) || slices.Contains(cfg.IntelAutoBlockASNAllow, asnReader.Lookup(ip).ASN)
 		}))
 	}
 
@@ -387,11 +388,16 @@ func main() {
 		if err := guard.RequireTOTP(cfg.TOTPSecret); err != nil {
 			slog.Error("JANUS_TOTP_SECRET is not valid, dashboard logins are refused until it is fixed", "err", err)
 		}
+	} else if err := guard.UseTOTPFile(cfg.TOTPPath); err != nil {
+		slog.Error("the authenticator key file is not usable, dashboard logins are refused until it is fixed or removed", "path", cfg.TOTPPath, "err", err)
+	}
+	if guard.PasswordMissing() {
+		slog.Error("an authenticator key is set without JANUS_ADMIN_PASSWORD_HASH, dashboard logins are refused until it is set")
 	}
 	if !guard.Enabled() {
 		slog.Warn("dashboard authentication is DISABLED — set JANUS_ADMIN_PASSWORD_HASH to protect the UI before exposing it to the internet")
 	} else {
-		slog.Info("dashboard authentication enabled", "api_token_set", cfg.APIToken != "", "totp", cfg.TOTPSecret != "")
+		slog.Info("dashboard authentication enabled", "api_token_set", cfg.APIToken != "")
 	}
 
 	srvAPI := &api.Server{
@@ -551,6 +557,7 @@ func loadConfig() config {
 		WhitelistPath:          getEnv("JANUS_WHITELIST_PATH", "/app/data/whitelist.json"),
 		AdminPasswordHash:      getEnv("JANUS_ADMIN_PASSWORD_HASH", ""),
 		TOTPSecret:             strings.TrimSpace(getEnv("JANUS_TOTP_SECRET", "")),
+		TOTPPath:               getEnv("JANUS_TOTP_PATH", "/app/data/totp_secret"),
 		APIToken:               getEnv("JANUS_API_TOKEN", ""),
 		AutoWhitelistOwnIP:     getEnvBool("JANUS_AUTO_WHITELIST_OWN_IP", false),
 		IntelAutoBlockMinErr:   0.8, // bumped from 0.5 — the LLM's real attackers showed >0.9 error rates

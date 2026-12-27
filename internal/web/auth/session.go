@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"maps"
 	"sync"
 	"time"
 )
@@ -55,6 +56,13 @@ func (s *SessionStore) Validate(id string) bool {
 func (s *SessionStore) Revoke(id string) {
 	s.mu.Lock()
 	delete(s.sessions, id)
+	s.mu.Unlock()
+}
+
+// RevokeOthers removes every session except id.
+func (s *SessionStore) RevokeOthers(id string) {
+	s.mu.Lock()
+	maps.DeleteFunc(s.sessions, func(other string, _ time.Time) bool { return other != id })
 	s.mu.Unlock()
 }
 
