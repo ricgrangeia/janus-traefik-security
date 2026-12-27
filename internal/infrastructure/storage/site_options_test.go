@@ -9,7 +9,7 @@ import (
 
 func TestSiteOptionsReplaceAndForget(t *testing.T) {
 	r, _ := newTestRepo(t)
-	want := domain.SiteOptions{Login: domain.LoginApp, RateLimit: domain.RateRelaxed, AllowedIPs: []string{"10.0.0.0/8", "2001:db8::1"}, TrapPath: "/backup/"}
+	want := domain.SiteOptions{Login: domain.LoginApp, RateLimit: domain.RateRelaxed, AllowedIPs: []string{"10.0.0.0/8", "2001:db8::1"}, TrapPath: "/backup/", BlockBots: []domain.AIBotKind{domain.AIBotTraining, domain.AIBotUser}}
 	for _, o := range []domain.SiteOptions{{Login: domain.LoginPublic}, want} {
 		if err := r.SaveSiteOptions([]string{"a.test", "b.test"}, o); err != nil {
 			t.Fatal(err)

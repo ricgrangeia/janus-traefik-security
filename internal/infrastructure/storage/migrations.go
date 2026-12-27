@@ -174,6 +174,11 @@ var dbMigrations = []migration{
 			PRIMARY KEY (day, ip, bot, router)
 		);
 	`},
+	// block_bots holds domain.AIBotKind values separated by commas.
+	{12, `
+		ALTER TABLE ai_bot_visits ADD COLUMN refused    INTEGER NOT NULL DEFAULT 0;
+		ALTER TABLE site_options  ADD COLUMN block_bots TEXT    NOT NULL DEFAULT '';
+	`},
 }
 
 // migrateUp runs all pending migrations in order.

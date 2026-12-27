@@ -3,11 +3,12 @@ package domain
 import "strings"
 
 // Janus writes its own routers for Traefik: one that refuses the blocked IPs, copies of the
-// routers of the sites that have rules, and those of the traps. They are not sites and must not be shown as such.
+// routers of the sites that have rules, those of the traps and those that refuse AI bots. They are not sites and must not be shown as such.
 const (
 	BlockRouterName   = "janus-block"
 	siteCopyPrefix    = "janus-site-"
 	trapPrefix        = "janus-trap-"
+	botsPrefix        = "janus-bots-"
 	janusFileProvider = "@file"
 )
 
@@ -30,6 +31,13 @@ func IsTrapRouter(name string) bool {
 	return strings.HasPrefix(name, trapPrefix) && strings.HasSuffix(name, janusFileProvider)
 }
 
+// AIBotRouterName returns the name, without provider, of the router that refuses the AI bots
+// of a router.
+func AIBotRouterName(router string) string { return botsPrefix + unqualified(router) }
+
+// AIBotRouterOf returns the router whose AI bots name refuses.
+func AIBotRouterOf(name string) (original string, ok bool) { return originalOf(name, botsPrefix) }
+
 func unqualified(router string) string {
 	base, provider, _ := strings.Cut(router, "@")
 	return base + "." + provider
@@ -37,11 +45,15 @@ func unqualified(router string) string {
 
 // OriginalRouter returns the router that name is a copy of.
 func OriginalRouter(name string) (original string, isCopy bool) {
+	return originalOf(name, siteCopyPrefix)
+}
+
+func originalOf(name, prefix string) (original string, ok bool) {
 	copied, ok := strings.CutSuffix(name, janusFileProvider)
 	if !ok {
 		return name, false
 	}
-	if copied, ok = strings.CutPrefix(copied, siteCopyPrefix); !ok {
+	if copied, ok = strings.CutPrefix(copied, prefix); !ok {
 		return name, false
 	}
 	dot := strings.LastIndex(copied, ".")

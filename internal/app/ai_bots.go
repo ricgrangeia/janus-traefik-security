@@ -33,7 +33,11 @@ func (s *AIBotService) Record(batch []domain.IPDayTraffic) {
 	var visits []domain.AIBotVisit
 	for _, t := range batch {
 		for hit, n := range t.AIBots {
-			visits = append(visits, domain.AIBotVisit{Day: t.Day, IP: t.IP, Bot: hit.Bot, Router: hit.Router, Requests: n, LastSeen: t.LastSeen})
+			v := domain.AIBotVisit{Day: t.Day, IP: t.IP, Bot: hit.Bot, Router: hit.Router, Requests: n, LastSeen: t.LastSeen}
+			if hit.Refused {
+				v.Refused = n
+			}
+			visits = append(visits, v)
 		}
 	}
 	if len(visits) == 0 {

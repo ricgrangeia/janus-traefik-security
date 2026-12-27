@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -50,6 +52,36 @@ var aiBots = []AIBot{
 	{"DuckAssistBot", "DuckDuckGo", AIBotSearch, "https://duckduckgo.com/duckassistbot.json"},
 	{"CCBot", "Common Crawl", AIBotTraining, "https://index.commoncrawl.org/ccbot.json"},
 	{"Bytespider", "ByteDance", AIBotTraining, ""},
+}
+
+// AIBotKinds returns every kind, in the order they are shown and stored.
+func AIBotKinds() []AIBotKind { return []AIBotKind{AIBotTraining, AIBotSearch, AIBotUser} }
+
+// AIBotNames returns the bots of any of kinds.
+func AIBotNames(kinds []AIBotKind) []string {
+	var out []string
+	for _, b := range aiBots {
+		if slices.Contains(kinds, b.Kind) {
+			out = append(out, b.Name)
+		}
+	}
+	return out
+}
+
+// normalizeAIBotKinds refuses unknown kinds and returns the others once each, in order.
+func normalizeAIBotKinds(kinds []AIBotKind) ([]AIBotKind, error) {
+	var out []AIBotKind
+	for _, k := range AIBotKinds() {
+		if slices.Contains(kinds, k) {
+			out = append(out, k)
+		}
+	}
+	for _, k := range kinds {
+		if !slices.Contains(out, k) {
+			return nil, fmt.Errorf("unknown kind of AI bot %q", k)
+		}
+	}
+	return out, nil
 }
 
 // DetectAIBot returns the bot that ua claims to be. Anyone can write any user agent.
@@ -111,13 +143,10 @@ func ParseAIBotFilter(s string) (AIBotFilter, bool) {
 
 // Names returns the bots the filter selects.
 func (f AIBotFilter) Names() []string {
-	var out []string
-	for _, b := range aiBots {
-		if f == AIBotAny || string(b.Kind) == string(f) {
-			out = append(out, b.Name)
-		}
+	if f == AIBotAny {
+		return AIBotNames(AIBotKinds())
 	}
-	return out
+	return AIBotNames([]AIBotKind{AIBotKind(f)})
 }
 
 // AIBotCheck is what the address says about the claim of a bot. Stored as text in the database.
@@ -130,7 +159,10 @@ const (
 )
 
 // AIBotHit identifies the requests of one IP by the bot it claims to be and the route it used.
-type AIBotHit struct{ Bot, Router string }
+type AIBotHit struct {
+	Bot, Router string
+	Refused     bool // by the options of the site
+}
 
 // AIBotVisit is how often one IP, claiming to be Bot, used one route on one UTC day.
 type AIBotVisit struct {
@@ -138,6 +170,7 @@ type AIBotVisit struct {
 	IP          string
 	Bot, Router string
 	Requests    int
+	Refused     int // how many of Requests got a 403 because of the options of the site
 	LastSeen    time.Time
 	Check       AIBotCheck
 }
@@ -153,6 +186,7 @@ type AIBotSummary struct {
 	Bot             string
 	IPs             int
 	Requests        int
+	Refused         int
 	Confirmed       int // requests from addresses of the company
 	NotListed       int // requests from other addresses
 	LastSeen        time.Time

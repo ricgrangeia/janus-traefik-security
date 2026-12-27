@@ -167,6 +167,7 @@ type SiteState struct {
 	Active  bool // false also when there is nothing to enforce
 
 	TrapActive bool // Traefik is serving the trap
+	BotsActive bool // Traefik is refusing the chosen AI bots
 
 	Uncovered []string // other routers that may serve its domains without the options
 }
@@ -186,7 +187,7 @@ func (s *SiteService) Site(router string) (SiteState, error) {
 		if slices.ContainsFunc(site.Routers, func(r domain.Router) bool { return r.Name == router }) {
 			o := options.For(site.Keys)
 			return SiteState{
-				Site: site, Options: o, Active: enforced(site, o), TrapActive: trapInForce(raw, site, o),
+				Site: site, Options: o, Active: enforced(site, o), TrapActive: trapInForce(raw, site, o), BotsActive: botBlockInForce(raw, site, o),
 				Uncovered: site.Uncovered(routers),
 			}, nil
 		}
@@ -197,6 +198,13 @@ func (s *SiteService) Site(router string) (SiteState, error) {
 func trapInForce(raw *traefikinfra.RawDataDTO, site domain.Site, o domain.SiteOptions) bool {
 	return o.TrapPath != "" && slices.ContainsFunc(site.Routers, func(r domain.Router) bool {
 		return traefikinfra.TrapInForce(raw, r.Name, o.TrapPath)
+	})
+}
+
+// botBlockInForce reports whether every router of the site refuses the AI bots of o.
+func botBlockInForce(raw *traefikinfra.RawDataDTO, site domain.Site, o domain.SiteOptions) bool {
+	return len(o.BlockBots) > 0 && !slices.ContainsFunc(site.Routers, func(r domain.Router) bool {
+		return !r.IsRedirect && r.Status != "disabled" && !traefikinfra.BotBlockInForce(raw, r.Name, o.BlockBots)
 	})
 }
 

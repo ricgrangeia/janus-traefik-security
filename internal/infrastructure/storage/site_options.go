@@ -13,7 +13,7 @@ func (r *SQLiteRepository) SiteOptions() (domain.SiteOptionsByKey, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	rows, err := r.db.Query(`SELECT site, login, rate_limit, allowed_ips, trap_path FROM site_options`)
+	rows, err := r.db.Query(`SELECT site, login, rate_limit, allowed_ips, trap_path, block_bots FROM site_options`)
 	if err != nil {
 		return nil, err
 	}
@@ -21,13 +21,18 @@ func (r *SQLiteRepository) SiteOptions() (domain.SiteOptionsByKey, error) {
 
 	out := domain.SiteOptionsByKey{}
 	for rows.Next() {
-		var site, login, rate, ips, trap string
-		if err := rows.Scan(&site, &login, &rate, &ips, &trap); err != nil {
+		var site, login, rate, ips, trap, bots string
+		if err := rows.Scan(&site, &login, &rate, &ips, &trap, &bots); err != nil {
 			return nil, err
 		}
 		o := domain.SiteOptions{Login: domain.LoginKind(login), RateLimit: domain.RateLevel(rate), TrapPath: trap}
 		if ips != "" {
 			o.AllowedIPs = strings.Split(ips, ",")
+		}
+		if bots != "" {
+			for _, k := range strings.Split(bots, ",") {
+				o.BlockBots = append(o.BlockBots, domain.AIBotKind(k))
+			}
 		}
 		out[site] = o
 	}
@@ -39,6 +44,10 @@ func (r *SQLiteRepository) SaveSiteOptions(keys []string, o domain.SiteOptions) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	var bots []string
+	for _, k := range o.BlockBots {
+		bots = append(bots, string(k))
+	}
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
@@ -51,8 +60,8 @@ func (r *SQLiteRepository) SaveSiteOptions(keys []string, o domain.SiteOptions) 
 		if o.IsZero() {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO site_options (site, login, rate_limit, allowed_ips, trap_path) VALUES (?, ?, ?, ?, ?)`,
-			key, string(o.Login), string(o.RateLimit), strings.Join(o.AllowedIPs, ","), o.TrapPath); err != nil {
+		if _, err := tx.Exec(`INSERT INTO site_options (site, login, rate_limit, allowed_ips, trap_path, block_bots) VALUES (?, ?, ?, ?, ?, ?)`,
+			key, string(o.Login), string(o.RateLimit), strings.Join(o.AllowedIPs, ","), o.TrapPath, strings.Join(bots, ",")); err != nil {
 			return err
 		}
 	}

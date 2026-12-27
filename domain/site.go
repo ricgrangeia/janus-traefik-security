@@ -38,15 +38,19 @@ const maxAllowedIPs = 200
 type SiteOptions struct {
 	Login      LoginKind
 	RateLimit  RateLevel
-	AllowedIPs []string // addresses or CIDR ranges; empty = everyone
-	TrapPath   string   // where the trap for AI agents is served; empty = no trap
+	AllowedIPs []string    // addresses or CIDR ranges; empty = everyone
+	TrapPath   string      // where the trap for AI agents is served; empty = no trap
+	BlockBots  []AIBotKind // declared AI bots that get a 403; empty = none
 }
 
-// HasRules reports whether visitors of the site are limited in any way. The trap is not a rule.
+// HasRules reports whether visitors of the site are limited in any way. The trap and
+// the refusal of AI bots have routers of their own and do not count.
 func (o SiteOptions) HasRules() bool { return o.RateLimit != RateOff || len(o.AllowedIPs) > 0 }
 
 // IsZero reports whether nothing was chosen.
-func (o SiteOptions) IsZero() bool { return o.Login == LoginUnset && !o.HasRules() && o.TrapPath == "" }
+func (o SiteOptions) IsZero() bool {
+	return o.Login == LoginUnset && !o.HasRules() && o.TrapPath == "" && len(o.BlockBots) == 0
+}
 
 // Normalized validates the options and returns them with every address in its canonical form.
 func (o SiteOptions) Normalized() (SiteOptions, error) {
@@ -61,6 +65,9 @@ func (o SiteOptions) Normalized() (SiteOptions, error) {
 		return o, err
 	}
 	o.TrapPath = trap
+	if o.BlockBots, err = normalizeAIBotKinds(o.BlockBots); err != nil {
+		return o, err
+	}
 	var ips []string
 	for _, text := range o.AllowedIPs {
 		ip, err := normalizeRange(text)

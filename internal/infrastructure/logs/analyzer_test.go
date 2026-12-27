@@ -232,3 +232,28 @@ func TestAnalyzerFindsAIBotsPastTheStoredUserAgent(t *testing.T) {
 		t.Errorf("batch = %+v, want one request of %+v", got, want)
 	}
 }
+
+func TestRefusedAIBotIsNotAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access.log")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.IPDayTraffic
+	a := NewTrafficAnalyzer(path, time.Minute).WithCycleListener(func(b []domain.IPDayTraffic) { got = b })
+	a.poll()
+	line, _ := json.Marshal(analyzerEntry{
+		ClientAddr: "1.2.3.4:5555", DownstreamStatus: 403, RouterName: "janus-bots-web.docker@file",
+		StartUTC: time.Now().UTC().Format(time.RFC3339Nano), UserAgent: "GPTBot/1.4",
+	})
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.poll()
+	hit := domain.AIBotHit{Bot: "GPTBot", Router: "web@docker", Refused: true}
+	if len(got) != 1 || got[0].Requests != 1 || got[0].Count4xx != 0 || got[0].AIBots[hit] != 1 || got[0].Routers["web@docker"] != 1 {
+		t.Errorf("batch = %+v", got)
+	}
+	if _, tracked := a.StatsForIP("1.2.3.4"); tracked {
+		t.Error("the refusal counts as evidence against the IP")
+	}
+}

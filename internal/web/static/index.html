@@ -554,6 +554,13 @@
           class="w-full bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-white placeholder-gray-600 focus:outline-none focus:border-indigo-500"></textarea>
         <p class="text-amber-500 mt-1">Everyone else gets a 403, you included if your IP is not here. Does not work on domains behind the Cloudflare proxy.</p>
       </div>
+      <fieldset id="site-bots">
+        <legend class="text-gray-400 font-semibold">Block AI bots</legend>
+        <label class="flex gap-2 mt-1 text-gray-300"><input type="checkbox" value="training"> Training — collect pages to train models (GPTBot, ClaudeBot, CCBot…)</label>
+        <label class="flex gap-2 mt-1 text-gray-300"><input type="checkbox" value="search"> Search — index pages to answer searches (OAI-SearchBot, PerplexityBot…)</label>
+        <label class="flex gap-2 mt-1 text-gray-300"><input type="checkbox" value="user"> User requests — open a page because a person asked (ChatGPT-User, Claude-User…)</label>
+        <span class="block text-gray-600 mt-1">They get a 403, except on /robots.txt. Only stops bots that say who they are. Blocking the last two can take the site out of the answers people get from an AI.</span>
+      </fieldset>
       <label class="block">
         <span class="text-gray-400 font-semibold">Trap for AI agents</span>
         <input id="site-trap" type="text" maxlength="100" placeholder="Off — write a path, such as /backup/" autocomplete="off"
@@ -561,6 +568,7 @@
         <span class="block text-gray-600 mt-1">Janus serves a false page there and warns you when somebody follows its instruction. Nobody is blocked. Choose a path that this site does not use: it stops reaching the application.</span>
       </label>
       <p id="site-state" class="text-gray-500"></p>
+      <p id="site-bots-state" class="hidden text-gray-500"></p>
       <p id="site-trap-state" class="hidden text-gray-500"></p>
       <div id="site-nodomain" class="hidden text-gray-400">
         <p>ℹ This route has no fixed domain: it may match many, such as every subdomain. That is not an error. The options apply only to this route; if another one serves the same addresses, set them there too.</p>
@@ -1273,6 +1281,8 @@ function initSiteOptions() {
   siteEl('form').addEventListener('submit', e => { e.preventDefault(); saveSiteOptions(); });
 }
 
+const siteBotBoxes = () => [...siteEl('bots').querySelectorAll('input')];
+
 function toggleSiteIPs() {
   siteEl('ips-box').classList.toggle('hidden', siteEl('access').value !== 'ips');
 }
@@ -1294,6 +1304,7 @@ async function openSiteOptions(router) {
   siteEl('state').textContent = 'Loading…';
   siteEl('nodomain').classList.add('hidden');
   siteEl('trap-state').classList.add('hidden');
+  siteEl('bots-state').classList.add('hidden');
   siteEl('uncovered').classList.add('hidden');
   siteResult('');
   siteEl('save').disabled = true; // until the current options are known
@@ -1329,6 +1340,7 @@ function fillSiteOptions(d) {
   siteEl('access').value = d.allowed_ips.length ? 'ips' : 'all';
   siteEl('ips').value = d.allowed_ips.join('\n');
   siteEl('trap').value = d.trap_path;
+  siteBotBoxes().forEach(box => { box.checked = d.block_ai_bots.includes(box.value); });
   toggleSiteIPs();
   showSiteState(d);
 }
@@ -1337,6 +1349,8 @@ function showSiteState(d) {
   siteEl('state').textContent = !d.has_rules ? 'No rules in Traefik for this site.'
     : d.active ? '✓ Traefik is applying these rules.'
     : '⏳ Traefik is not applying these rules yet.';
+  siteEl('bots-state').textContent = d.bots_active ? '✓ Traefik is refusing the chosen AI bots.' : '⏳ Traefik is not refusing the AI bots yet.';
+  siteEl('bots-state').classList.toggle('hidden', !d.block_ai_bots.length);
   siteEl('trap-state').textContent = d.trap_active ? `✓ The trap is on at ${d.trap_path}` : '⏳ Traefik is not serving the trap yet.';
   siteEl('trap-state').classList.toggle('hidden', !d.trap_path);
   siteEl('nodomain').classList.toggle('hidden', d.has_domain);
@@ -1358,7 +1372,8 @@ async function saveSiteOptions() {
     const data = await siteRequest('/api/v1/site', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ router, login: siteEl('login').value, rate_limit: siteEl('rate').value, allowed_ips: ips, trap_path: siteEl('trap').value }),
+      body: JSON.stringify({ router, login: siteEl('login').value, rate_limit: siteEl('rate').value, allowed_ips: ips, trap_path: siteEl('trap').value,
+        block_ai_bots: siteBotBoxes().filter(box => box.checked).map(box => box.value) }),
     });
     if (siteRouter !== router) return;
     fillSiteOptions(data);
@@ -1374,7 +1389,10 @@ async function saveSiteOptions() {
 
 // Traefik takes a few seconds to load the file, so the state is checked again for a while.
 async function waitForSiteRules(router, data) {
-  const pending = d => (d.has_rules && !d.active) || (d.trap_path && !d.trap_active);
+  // The first part that Traefik has not taken yet, by the name of its line in the window.
+  const pending = d => d.has_rules && !d.active ? 'state'
+    : d.block_ai_bots.length && !d.bots_active ? 'bots-state'
+    : d.trap_path && !d.trap_active ? 'trap-state' : '';
   for (let i = 0; i < 8 && pending(data); i++) {
     await new Promise(done => setTimeout(done, 2000));
     if (siteRouter !== router) return;
@@ -1384,7 +1402,7 @@ async function waitForSiteRules(router, data) {
     if (!pending(data)) refresh();
   }
   if (pending(data) && siteRouter === router) {
-    siteEl(data.has_rules && !data.active ? 'state' : 'trap-state').textContent = '⚠ Traefik is not applying these rules. Check that it watches the directory of JANUS_SHIELD_PATH.';
+    siteEl(pending(data)).textContent = '⚠ Traefik is not applying these rules. Check that it watches the directory of JANUS_SHIELD_PATH.';
   }
 }
 
@@ -1954,7 +1972,7 @@ async function loadAIBots() {
     <tbody>${data.items.map(b => `<tr class="border-t border-gray-800/50 text-gray-300 align-top">
       <td class="px-3 py-2">${esc(b.name)} <span class="text-gray-600">${esc(b.company)}</span></td>
       <td class="px-3 py-2">${esc(AI_BOT_KINDS[b.kind] || '')}</td>
-      <td class="px-3 py-2">${fmt(b.requests)}</td>
+      <td class="px-3 py-2">${fmt(b.requests)}${b.refused ? `<br><span class="text-gray-500">${fmt(b.refused)} blocked</span>` : ''}</td>
       <td class="px-3 py-2">${fmt(b.ips)}</td>
       <td class="px-3 py-2">${checks(b)}</td>
       <td class="px-3 py-2 break-all">${sites(b)}</td>

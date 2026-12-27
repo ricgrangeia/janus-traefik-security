@@ -233,3 +233,33 @@ func TestTrapGetsItsOwnRoute(t *testing.T) {
 		t.Errorf("the trap is shown as a site: %v", err)
 	}
 }
+
+func TestAIBotBlockGetsItsOwnRoute(t *testing.T) {
+	s, src, routers := newTestSites(t)
+	mustSaveSite(t, s, "other@docker", domain.SiteOptions{BlockBots: []domain.AIBotKind{domain.AIBotTraining}})
+	got := routers()
+	block := got["janus-bots-other.docker"]
+	if len(got) != 1 || !strings.HasPrefix(block.Rule, "(Host(`other.test`)) && HeaderRegexp(`User-Agent`, `(?i)") ||
+		!strings.Contains(block.Rule, "GPTBot") || strings.Contains(block.Rule, "ChatGPT-User") || !strings.HasSuffix(block.Rule, "&& !Path(`/robots.txt`)") ||
+		block.Priority != 21 || !slices.Equal(block.Middlewares, []string{"janus-no-bots"}) || block.TLS == nil {
+		t.Errorf("routers %+v", got)
+	}
+
+	src.raw = strings.Replace(allRouters, otherRouter, otherRouter+`,"janus-bots-other.docker@file":{"entryPoints":["websecure"],"service":"janus-no-bots","rule":"`+block.Rule+`","priority":21,"status":"enabled"}`, 1)
+	state, err := s.Site("other@docker")
+	if err != nil || !state.BotsActive || state.Active || len(state.Routers) != 1 {
+		t.Errorf("state %+v, %v", state, err)
+	}
+	if _, err := s.Site("janus-bots-other.docker@file"); !errors.Is(err, ErrUnknownRouter) {
+		t.Errorf("the block is shown as a site: %v", err)
+	}
+	// Another choice is not in force until Traefik takes it.
+	mustSaveSite(t, s, "other@docker", domain.SiteOptions{BlockBots: []domain.AIBotKind{domain.AIBotSearch}})
+	if state, _ := s.Site("other@docker"); state.BotsActive {
+		t.Error("the old block passes for the new one")
+	}
+	mustSaveSite(t, s, "other@docker", domain.SiteOptions{})
+	if got := routers(); len(got) != 0 {
+		t.Errorf("still there: %+v", got)
+	}
+}

@@ -31,8 +31,8 @@ func TestAIBotServiceChecksWithoutHoldingTheAnalyzer(t *testing.T) {
 
 	traffic := domain.IPDayTraffic{Day: domain.DayOf(time.Now()), IP: "1.1.1.1"}
 	s.Record([]domain.IPDayTraffic{traffic}) // no bot: nothing to store
-	traffic.AddAIBot("GPTBot", "web")
-	traffic.AddAIBot("GPTBot", "web")
+	traffic.AddAIBot(domain.AIBotHit{Bot: "GPTBot", Router: "web"})
+	traffic.AddAIBot(domain.AIBotHit{Bot: "GPTBot", Router: "web"})
 	done := make(chan struct{})
 	go func() {
 		for range aiBotQueue + 5 { // more than fits in the queue

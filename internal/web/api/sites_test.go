@@ -42,7 +42,7 @@ func putSite(s *Server, body string) *httptest.ResponseRecorder {
 
 func TestSiteOptionsAreStored(t *testing.T) {
 	s := newSitesTestServer(t)
-	if rec := putSite(s, `{"router":"app@docker","login":"app","rate_limit":"normal","allowed_ips":["10.0.0.9/8"]}`); rec.Code != http.StatusOK {
+	if rec := putSite(s, `{"router":"app@docker","login":"app","rate_limit":"normal","allowed_ips":["10.0.0.9/8"],"block_ai_bots":["training"]}`); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
 	rec := doAccess(t, s, http.MethodGet, "/api/v1/site?router=app@docker")
@@ -50,7 +50,8 @@ func TestSiteOptionsAreStored(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Login != "app" || got.RateLimit != "normal" || len(got.AllowedIPs) != 1 || got.AllowedIPs[0] != "10.0.0.0/8" || !got.HasRules || got.Active {
+	if got.Login != "app" || got.RateLimit != "normal" || len(got.AllowedIPs) != 1 || got.AllowedIPs[0] != "10.0.0.0/8" || !got.HasRules || got.Active ||
+		len(got.BlockAIBots) != 1 || got.BlockAIBots[0] != "training" || got.BotsActive {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -78,6 +79,7 @@ func TestSiteOptionsRejected(t *testing.T) {
 		`{"router":"app@docker","allowed_ips":["10.0.0"]}`:   http.StatusBadRequest,
 		`{"router":"app@docker","alowed_ips":["10.0.0.1"]}`:  http.StatusBadRequest,
 		`{"router":"app@docker","login":"x"}`:                http.StatusBadRequest,
+		`{"router":"app@docker","block_ai_bots":["GPTBot"]}`: http.StatusBadRequest,
 		`{"router":"missing@docker","rate_limit":"relaxed"}`: http.StatusNotFound,
 	} {
 		if rec := putSite(s, body); rec.Code != want {

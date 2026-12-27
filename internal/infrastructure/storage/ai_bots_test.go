@@ -25,14 +25,16 @@ func TestAIBotVisits(t *testing.T) {
 		visit("2.2.2.2", "GPTBot", "b@docker", 5, domain.AIBotNotListed),
 		visit("3.3.3.3", "ChatGPT-User", "a@docker", 1, domain.AIBotUnchecked))
 	// Without an answer this time, the earlier one stays.
-	mustAddBots(t, r, visit("1.1.1.1", "GPTBot", "a@docker", 4, domain.AIBotUnchecked))
+	again := visit("1.1.1.1", "GPTBot", "a@docker", 4, domain.AIBotUnchecked)
+	again.Refused = 4
+	mustAddBots(t, r, again)
 
 	got, err := r.AIBotSummaries(testDay, testDay)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []domain.AIBotSummary{
-		{Bot: "GPTBot", IPs: 2, Requests: 12, Confirmed: 7, NotListed: 5, LastSeen: testDay,
+		{Bot: "GPTBot", IPs: 2, Requests: 12, Refused: 4, Confirmed: 7, NotListed: 5, LastSeen: testDay,
 			RequestsByRoute: []domain.KeyCount{{Value: "a@docker", Requests: 7}, {Value: "b@docker", Requests: 5}}},
 		{Bot: "ChatGPT-User", IPs: 1, Requests: 1, LastSeen: testDay,
 			RequestsByRoute: []domain.KeyCount{{Value: "a@docker", Requests: 1}}},

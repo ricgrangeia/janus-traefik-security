@@ -6,6 +6,14 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.0] — 2026-12-27
+
+### Added
+
+- Block the AI bots that say who they are, per site and by purpose: training, search or requests of users. Off by default. Traefik refuses them, so it goes on while Janus is down, and they can still read `robots.txt`. The Access tab shows how many requests were blocked, and these do not count as errors of the IP
+
+---
+
 ## [1.7.0] — 2026-12-27
 
 ### Added

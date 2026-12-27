@@ -15,12 +15,13 @@ const maxAIBotRowsPerDay = 5000
 // A new row is only inserted while the day has room; an existing one always adds up.
 // A visit that could not be checked does not erase an earlier answer.
 const upsertAIBotVisitSQL = `
-	INSERT INTO ai_bot_visits (day, ip, bot, router, requests, last_seen, ip_check)
-	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+	INSERT INTO ai_bot_visits (day, ip, bot, router, requests, last_seen, ip_check, refused)
+	SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?9
 	WHERE EXISTS (SELECT 1 FROM ai_bot_visits WHERE day = ?1 AND ip = ?2 AND bot = ?3 AND router = ?4)
 	   OR (SELECT COUNT(*) FROM ai_bot_visits WHERE day = ?1) < ?8
 	ON CONFLICT(day, ip, bot, router) DO UPDATE SET
 		requests  = requests + excluded.requests,
+		refused   = refused + excluded.refused,
 		last_seen = MAX(last_seen, excluded.last_seen),
 		ip_check  = CASE WHEN excluded.ip_check <> '' THEN excluded.ip_check ELSE ip_check END`
 
@@ -45,7 +46,7 @@ func (r *SQLiteRepository) AddAIBotVisits(visits []domain.AIBotVisit) error {
 	defer stmts[0].Close()
 	for _, v := range visits {
 		if _, err := stmts[0].Exec(v.Day.UTC().Format(dayLayout), v.IP, v.Bot, v.Router, v.Requests,
-			v.LastSeen.UTC().Format(lastSeenLayout), string(v.Check), maxAIBotRowsPerDay); err != nil {
+			v.LastSeen.UTC().Format(lastSeenLayout), string(v.Check), maxAIBotRowsPerDay, v.Refused); err != nil {
 			return err
 		}
 	}
@@ -59,7 +60,7 @@ func (r *SQLiteRepository) AIBotSummaries(from, to time.Time) ([]domain.AIBotSum
 	f, t := from.UTC().Format(dayLayout), to.UTC().Format(dayLayout)
 
 	rows, err := r.db.Query(`
-		SELECT bot, COUNT(DISTINCT ip), SUM(requests),
+		SELECT bot, COUNT(DISTINCT ip), SUM(requests), SUM(refused),
 		       SUM(CASE WHEN ip_check = ? THEN requests ELSE 0 END),
 		       SUM(CASE WHEN ip_check = ? THEN requests ELSE 0 END), MAX(last_seen)
 		FROM ai_bot_visits WHERE day BETWEEN ? AND ?
@@ -74,7 +75,7 @@ func (r *SQLiteRepository) AIBotSummaries(from, to time.Time) ([]domain.AIBotSum
 	for rows.Next() {
 		var s domain.AIBotSummary
 		var lastSeen string
-		if err := rows.Scan(&s.Bot, &s.IPs, &s.Requests, &s.Confirmed, &s.NotListed, &lastSeen); err != nil {
+		if err := rows.Scan(&s.Bot, &s.IPs, &s.Requests, &s.Refused, &s.Confirmed, &s.NotListed, &lastSeen); err != nil {
 			return nil, err
 		}
 		if s.LastSeen, err = time.Parse(lastSeenLayout, lastSeen); err != nil {

@@ -82,6 +82,8 @@ type parsedRequest struct {
 	aiBot  string // name of the AI bot it claims to be, if any
 	ts     time.Time
 
+	botRefused bool // an AI bot refused by the options of the site
+
 	noService bool // answered by a middleware, never reached the application
 }
 
@@ -404,9 +406,15 @@ func (a *TrafficAnalyzer) poll() {
 		}
 		ts := parseTime(e.StartUTC, e.Time)
 		router, _ := domain.OriginalRouter(e.RouterName)
+		status := e.DownstreamStatus
+		refusedOn, botRefused := domain.AIBotRouterOf(e.RouterName)
+		if botRefused {
+			// A bot that insists is not attacking: its 403 is neither an error nor evidence.
+			router, status = refusedOn, 0
+		}
 		bot, _ := domain.DetectAIBot(e.UserAgent) // before the clip, which can hide the name
 		updates = append(updates, parsedRequest{
-			ip: ip, status: e.DownstreamStatus,
+			ip: ip, status: status, botRefused: botRefused,
 			method: clip(e.RequestMethod, maxMethodLen), path: clip(e.RequestPath, maxPathLen),
 			router: router, ua: clip(e.UserAgent, domain.MaxUserAgentLen), aiBot: bot.Name,
 			ts: ts, noService: e.ServiceName == "",
@@ -424,7 +432,7 @@ func (a *TrafficAnalyzer) poll() {
 	// Checked before taking the lock: the Shield calls Forget and has a lock of its own.
 	counted := make([]parsedRequest, 0, len(updates))
 	for _, u := range updates {
-		if !a.isGateRefusal(u) {
+		if !u.botRefused && !a.isGateRefusal(u) {
 			counted = append(counted, u)
 		}
 	}
@@ -469,7 +477,7 @@ func aggregateByIPDay(reqs []parsedRequest) []domain.IPDayTraffic {
 		}
 		out[i].Add(r.status, r.router, r.path, r.ua, r.ts)
 		if r.aiBot != "" {
-			out[i].AddAIBot(r.aiBot, r.router)
+			out[i].AddAIBot(domain.AIBotHit{Bot: r.aiBot, Router: r.router, Refused: r.botRefused})
 		}
 	}
 	return out

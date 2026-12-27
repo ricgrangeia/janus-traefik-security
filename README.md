@@ -1,7 +1,7 @@
 # Janus — Traefik Security Bridge
 
 [![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.7.0-6366f1)
+![Version](https://img.shields.io/badge/version-1.8.0-6366f1)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -207,6 +207,7 @@ The "⚙ Options" button of each route applies to every route of the same domain
 - **Login:** the application has its own login, is protected in Traefik, or is public on purpose. It only changes the score and the suggestions; it does not add a login.
 - **Request limit per visitor:** normal (50 per second, bursts of 100) or relaxed (100 per second, bursts of 300).
 - **Who can enter:** everyone, or only some IPs and ranges.
+- **Block AI bots:** refuses the bots that say who they are, by purpose. See [below](#declared-ai-bots).
 - **Trap for AI agents:** a false page that shows who follows its instruction. See [below](#trap-for-ai-agents).
 
 > ⚠ **Changes to a site made while Janus is down do not count until it is back.** With a limit or a list of IPs, Traefik goes on using Janus's copy of the routes. If you add a login to such a site in that time, **it stays open without the login**. Start Janus, or delete `janus-sites.yaml`, before relying on the change.
@@ -244,6 +245,7 @@ The Access tab shows which AI bots visit your sites, such as GPTBot or Perplexit
 - **It is what the visitor says about itself.** Anyone can use the name of a bot, and an agent that hides does not appear.
 - **✓ or ✗:** when the company publishes the addresses of its bot, Janus checks them. ✗ means that the address is not on that list, so the name is probably false. "Not checked" means that there is no list, that it could not be read, or that the visitor is behind Cloudflare.
 - To check, Janus downloads the list from the site of the company, at most once a day and only after a visit from a bot with that name. It sends nothing about your sites or visitors.
+- **To block them on a site,** choose the purposes in its "⚙ Options": training, search or user requests. It is off by default. Traefik answers with a 403, also while Janus is down; only `/robots.txt` stays open, so that they can read what you ask of them. Blocking search and user requests can take the site out of the answers people get from an AI. Blocked requests do not count as errors of the IP.
 - Traefik must keep the user agent in the access log (`--accesslog.fields.headers.names.User-Agent=keep`).
 
 ### Removing Janus
@@ -403,10 +405,10 @@ Send `Authorization: Bearer <JANUS_API_TOKEN>`.
 `days` is 1, 7, 30 or 90 in the access calls. The options of a site:
 
 ```json
-{"router": "app@docker", "login": "app", "rate_limit": "relaxed", "allowed_ips": [], "trap_path": ""}
+{"router": "app@docker", "login": "app", "rate_limit": "relaxed", "allowed_ips": [], "trap_path": "", "block_ai_bots": ["training"]}
 ```
 
-`login` is `app`, `traefik`, `public` or empty; `rate_limit` is `normal`, `relaxed` or empty.
+`login` is `app`, `traefik`, `public` or empty; `rate_limit` is `normal`, `relaxed` or empty; `block_ai_bots` takes `training`, `search` and `user`. A field left out is turned off.
 
 ---
 

@@ -18,6 +18,9 @@ const (
 
 	trapService = "janus-trap"
 
+	// noBots is both the middleware that refuses everyone and a service that is never reached.
+	noBots = "janus-no-bots"
+
 	// maxPriority is the highest priority Traefik accepts from users on any platform.
 	maxPriority = math.MaxInt32 - 1000
 )
@@ -101,7 +104,7 @@ func BuildSiteRules(raw *RawDataDTO, entryPoints []EntryPointDTO, options domain
 	for _, site := range domain.GroupSites(mapRouters(raw)) {
 		o := options.For(site.Keys)
 		hasTrap := o.TrapPath != "" && trapURL != ""
-		if !o.HasRules() && !hasTrap {
+		if !o.HasRules() && !hasTrap && len(o.BlockBots) == 0 {
 			continue
 		}
 		for _, r := range site.Routers {
@@ -111,6 +114,9 @@ func BuildSiteRules(raw *RawDataDTO, entryPoints []EntryPointDTO, options domain
 			}
 			if hasTrap {
 				rules.addTrap(r.Name, dto, o, trapURL)
+			}
+			if len(o.BlockBots) > 0 {
+				rules.addBotBlock(r.Name, dto, o.BlockBots)
 			}
 			if !o.HasRules() {
 				continue
@@ -195,6 +201,40 @@ func trapMatcher(path string) string {
 func TrapInForce(raw *RawDataDTO, router, path string) bool {
 	r, ok := raw.Routers[domain.TrapRouterName(router)+"@file"]
 	return ok && r.Status != "disabled" && strings.HasSuffix(r.Rule, trapMatcher(path))
+}
+
+// addBotBlock refuses the AI bots of kinds on router, above its copy and its trap. Traefik
+// answers by itself, so it goes on while Janus is down.
+func (s SiteRules) addBotBlock(router string, dto RouterDTO, kinds []domain.AIBotKind) {
+	s.Routers[domain.AIBotRouterName(router)] = siteRouter{
+		Rule:        "(" + dto.Rule + ") && " + botMatcher(dto.RuleSyntax, kinds),
+		RuleSyntax:  copiedSyntax(dto.RuleSyntax),
+		Priority:    dto.Priority + 3,
+		EntryPoints: dto.EntryPoints,
+		Middlewares: []string{noBots},
+		Service:     noBots,
+		TLS:         dto.TLS,
+	}
+	s.Middlewares[noBots] = siteMiddleware{IPAllowList: &ipAllowList{SourceRange: []string{"255.255.255.255/32"}}}
+	var service siteService
+	service.LoadBalancer.Servers = []siteServer{{URL: "http://127.0.0.1:9"}}
+	s.Services[noBots] = service
+}
+
+// botMatcher selects the user agents domain.DetectAIBot finds. The bots can still read
+// robots.txt, where the site may tell them not to come.
+func botMatcher(syntax string, kinds []domain.AIBotKind) string {
+	matcher := "HeaderRegexp"
+	if syntax == "v2" {
+		matcher = "HeadersRegexp"
+	}
+	return matcher + "(`User-Agent`, `(?i)(^|[^a-z0-9-])(" + strings.Join(domain.AIBotNames(kinds), "|") + ")([^a-z0-9-]|$)`) && !Path(`/robots.txt`)"
+}
+
+// BotBlockInForce reports whether Traefik accepted the refusal of the AI bots of kinds on router.
+func BotBlockInForce(raw *RawDataDTO, router string, kinds []domain.AIBotKind) bool {
+	r, ok := raw.Routers[domain.AIBotRouterName(router)+"@file"]
+	return ok && r.Status != "disabled" && strings.HasSuffix(r.Rule, botMatcher(raw.Routers[router].RuleSyntax, kinds))
 }
 
 // ManagedNames returns the middlewares that enforce o. Their names change with their content,

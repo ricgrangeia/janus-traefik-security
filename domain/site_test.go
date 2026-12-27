@@ -43,11 +43,18 @@ func TestSiteOptionsNormalized(t *testing.T) {
 		t.Errorf("got %v, %v", o.AllowedIPs, err)
 	}
 	for _, bad := range []SiteOptions{
-		{Login: "x"}, {RateLimit: "x"}, {AllowedIPs: []string{"1.2.3"}}, {AllowedIPs: []string{"1.2.3.4/40"}}, {AllowedIPs: []string{""}},
+		{Login: "x"}, {RateLimit: "x"}, {AllowedIPs: []string{"1.2.3"}}, {AllowedIPs: []string{"1.2.3.4/40"}}, {AllowedIPs: []string{""}}, {BlockBots: []AIBotKind{"any"}},
 	} {
 		if _, err := bad.Normalized(); err == nil {
 			t.Errorf("%+v accepted", bad)
 		}
+	}
+}
+
+func TestSiteOptionsNormalizeBots(t *testing.T) {
+	o, err := SiteOptions{BlockBots: []AIBotKind{AIBotUser, AIBotTraining, AIBotUser}}.Normalized()
+	if err != nil || !slices.Equal(o.BlockBots, []AIBotKind{AIBotTraining, AIBotUser}) || o.IsZero() || o.HasRules() {
+		t.Errorf("got %+v, %v", o, err)
 	}
 }
 

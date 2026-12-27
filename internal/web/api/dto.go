@@ -133,6 +133,8 @@ type SiteOptionsDTO struct {
 	RateLimit  string   `json:"rate_limit"`
 	AllowedIPs []string `json:"allowed_ips"`
 	TrapPath   string   `json:"trap_path"` // empty = no trap
+
+	BlockAIBots []domain.AIBotKind `json:"block_ai_bots"` // training, search or user
 }
 
 // SiteDTO is the response of /api/v1/site.
@@ -145,6 +147,7 @@ type SiteDTO struct {
 	Warning  string   `json:"warning,omitempty"`
 
 	TrapActive bool `json:"trap_active"` // Traefik is serving the trap
+	BotsActive bool `json:"bots_active"` // Traefik is refusing those AI bots
 
 	HasDomain bool     `json:"has_domain"`     // false: other routers may serve the same address
 	Rule      string   `json:"rule,omitempty"` // rule of the only router, when HasDomain is false

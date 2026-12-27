@@ -23,6 +23,7 @@ type AIBotDTO struct {
 	Kind      string        `json:"kind"`
 	IPs       int           `json:"ips"`
 	Requests  int           `json:"requests"`
+	Refused   int           `json:"refused"`    // 403 because of the options of the site
 	Confirmed int           `json:"confirmed"`  // requests from addresses the company publishes
 	NotListed int           `json:"not_listed"` // requests from other addresses
 	Routers   []KeyCountDTO `json:"routers"`
@@ -51,7 +52,7 @@ func (s *Server) handleAIBots(w http.ResponseWriter, r *http.Request) {
 		known, _ := domain.AIBotByName(b.Bot) // empty for a bot removed from the list
 		items = append(items, AIBotDTO{
 			Name: b.Bot, Company: known.Company, Kind: string(known.Kind), IPs: b.IPs, Requests: b.Requests,
-			Confirmed: b.Confirmed, NotListed: b.NotListed, Routers: toKeyCountDTOs(b.RequestsByRoute), LastSeen: b.LastSeen,
+			Refused: b.Refused, Confirmed: b.Confirmed, NotListed: b.NotListed, Routers: toKeyCountDTOs(b.RequestsByRoute), LastSeen: b.LastSeen,
 		})
 	}
 	writeJSON(w, 0, map[string]any{"items": items})

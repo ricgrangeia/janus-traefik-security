@@ -39,7 +39,9 @@ func mapRouters(raw *RawDataDTO) []domain.Router {
 		if strings.HasSuffix(name, "@internal") {
 			continue
 		}
-		if _, isCopy := domain.OriginalRouter(name); isCopy || domain.IsBlockRouter(name) || domain.IsTrapRouter(name) {
+		_, isCopy := domain.OriginalRouter(name)
+		_, isBotBlock := domain.AIBotRouterOf(name)
+		if isCopy || isBotBlock || domain.IsBlockRouter(name) || domain.IsTrapRouter(name) {
 			continue
 		}
 		routers = append(routers, domain.Router{
