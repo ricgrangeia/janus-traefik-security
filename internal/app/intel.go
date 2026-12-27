@@ -323,6 +323,7 @@ func (s *ThreatIntelService) analyze() error {
 
 	report, err := parseIntelResponse(reply, profiles)
 	if err != nil {
+		err = llm.ExplainBadReply(err, reply, usage)
 		slog.Warn("threat intel: resposta do LLM ilegivel, a aplicar veredito deterministico",
 			"err", err)
 		s.blockObviouslyHostile(profiles, start)

@@ -51,6 +51,11 @@ Use this exact schema:
   }
 }
 
+LENGTH — the reply is cut off if it is too long, and is then lost:
+- "thought": at most 5 sentences.
+- "router_insights": only routers that have issues, at most the 10 most severe. Cover the gaps shared by the others in "correlations".
+- Every other text: 1 or 2 short sentences.
+
 Focus areas:
 1. THOUGHT — before scoring, reason: which services are similar categories? which share the same gap? what is the worst realistic attack path given the rules and entrypoints?
 2. CORRELATION — identify routers sharing the same security gap pattern (systemic policy failure vs isolated misconfiguration).

@@ -6,6 +6,20 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.2] — 2026-12-27
+
+### Added
+
+- `VLLM_MAX_TOKENS` sets how much the AI may write in one reply (default 4096)
+
+### Fixed
+
+- With many routes the AI analysis could be cut short and lost. The AI is now asked for shorter answers, detailing at most the 10 worst routes
+- When the AI reply cannot be used, the message says whether it was cut short or empty
+- After a failed AI analysis the dashboard could keep showing the failure until the configuration or the alerts changed. It is now tried again in the next cycle
+
+---
+
 ## [1.5.1] — 2026-12-27
 
 ### Changed

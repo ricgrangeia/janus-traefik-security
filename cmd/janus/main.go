@@ -48,6 +48,7 @@ type config struct {
 	VLLMURL             string
 	VLLMModel           string
 	VLLMAPIKey          string
+	VLLMMaxTokens       int
 	AIAuditInterval     time.Duration
 	ReviewInterval      time.Duration
 	JanusEnv            string
@@ -216,7 +217,7 @@ func main() {
 	)
 	if cfg.VLLMEnabled {
 		known := app.ParseKnownMiddlewares(cfg.KnownMiddlewares)
-		llmClient = llm.NewClient(cfg.VLLMURL, cfg.VLLMModel, cfg.VLLMAPIKey)
+		llmClient = llm.NewClient(cfg.VLLMURL, cfg.VLLMModel, cfg.VLLMAPIKey).WithMaxTokens(cfg.VLLMMaxTokens)
 		analyst := llm.NewAnalyst(llmClient, cfg.JanusEnv, known).
 			WithProtectedIPs(whitelist.List)
 		aiWorker = app.NewAIAuditWorker(
@@ -529,6 +530,7 @@ func loadConfig() config {
 		VLLMURL:                getEnv("VLLM_API_URL", ""),
 		VLLMModel:              getEnv("VLLM_MODEL", "qwen2.5-7b-instruct"),
 		VLLMAPIKey:             getEnv("VLLM_API_KEY", ""),
+		VLLMMaxTokens:          llm.DefaultMaxTokens,
 		AIAuditInterval:        8 * time.Minute,
 		ReviewInterval:         30 * time.Minute,
 		JanusEnv:               getEnv("JANUS_ENV", "production"),
@@ -567,6 +569,13 @@ func loadConfig() config {
 		BlockBaseMin:           30,
 		BlockStepMin:           30,
 		BlockMaxMin:            24 * 60,
+	}
+	if v := os.Getenv("VLLM_MAX_TOKENS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 256 && n <= 131072 {
+			cfg.VLLMMaxTokens = n
+		} else {
+			slog.Warn("invalid VLLM_MAX_TOKENS, using default", "value", v, "default", llm.DefaultMaxTokens)
+		}
 	}
 	if v := os.Getenv("JANUS_ACCESS_RETENTION_DAYS"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {

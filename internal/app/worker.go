@@ -206,6 +206,7 @@ func (w *AIAuditWorker) runOnce() {
 	// Skip the LLM call when config + alert set hasn't changed since last cycle —
 	// saves tokens during stable periods. Always run the first cycle. A suspect the last
 	// analysis did not see is a change; one that left is not.
+	// After a failure try again, or the failure would stay on the dashboard.
 	ctxHash := llm.ContextHash(report, snapshot)
 	w.mu.Lock()
 	// Whoever left the list is new again if they return, whatever happens to this cycle.
@@ -214,7 +215,7 @@ func (w *AIAuditWorker) runOnce() {
 	prevInsights := w.latest
 	prevSuspects := w.lastSuspects
 	w.mu.Unlock()
-	if prevHash != "" && prevHash == ctxHash && prevInsights != nil && !hasNewSuspect(prevSuspects, snapshot.Suspects) {
+	if prevHash != "" && prevHash == ctxHash && prevInsights != nil && !prevInsights.Fallback && !hasNewSuspect(prevSuspects, snapshot.Suspects) {
 		slog.Info("AI audit skipped — no config or alert change", "elapsed_ms", time.Since(start).Milliseconds())
 		refreshed := *prevInsights
 		refreshed.GeneratedAt = time.Now().UTC()

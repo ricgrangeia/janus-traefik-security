@@ -59,6 +59,7 @@ func (a *VLLMAnalyst) Analyze(report domain.AuditReport, snapshot domain.Network
 
 	dto, err := ParseResponse(reply)
 	if err != nil {
+		err = ExplainBadReply(err, reply, usage)
 		report.AIInsights = fallbackInsights(err)
 		return report, fmt.Errorf("parse AI response: %w", err)
 	}

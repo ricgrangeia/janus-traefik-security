@@ -23,6 +23,7 @@ services:
       VLLM_API_URL: ${VLLM_API_URL:-}
       VLLM_MODEL: ${VLLM_MODEL:-qwen2.5-7b-instruct}
       VLLM_API_KEY: ${VLLM_API_KEY:-}
+      VLLM_MAX_TOKENS: ${VLLM_MAX_TOKENS:-4096}
       JANUS_AUDITORIA_INTERVAL: ${JANUS_AUDITORIA_INTERVAL:-1200}
       JANUS_BANREVIEW_INTERVAL: ${JANUS_BANREVIEW_INTERVAL:-1800}
       # Environment label sent to AI for context ("production", "staging", etc.)

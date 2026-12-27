@@ -1,7 +1,7 @@
 # Janus — Traefik Security Bridge
 
 [![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.5.1-6366f1)
+![Version](https://img.shields.io/badge/version-1.5.2-6366f1)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -314,6 +314,7 @@ Everything is set with environment variables. The defaults are those of Janus it
 | `VLLM_API_URL` | *(empty)* | Server address. Empty = no AI |
 | `VLLM_MODEL` | `qwen2.5-7b-instruct` | Model name |
 | `VLLM_API_KEY` | *(empty)* | Key, if the server asks for one |
+| `VLLM_MAX_TOKENS` | `4096` | Most the AI may write in one reply. Raise it if replies are cut short; the question and the reply must fit in the context of the model |
 | `JANUS_ENV` | `production` | Environment name told to the AI |
 | `JANUS_KNOWN_MIDDLEWARES` | *(empty)* | Middlewares the AI should consider trusted, separated by commas |
 | `JANUS_AUDITORIA_INTERVAL` | `480` | Seconds between audits |

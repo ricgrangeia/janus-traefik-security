@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -164,5 +165,41 @@ func TestAttackerIsBlockedAgainAfterShortBlock(t *testing.T) {
 	w.runOnce()
 	if !shield.IsBlocked(ip) {
 		t.Errorf("returning attacker not blocked again (%d AI calls)", analyst.calls)
+	}
+}
+
+// flakyAnalyst fails when there are suspects, as a reply that is too long does.
+type flakyAnalyst struct{ calls int }
+
+func (f *flakyAnalyst) Analyze(r domain.AuditReport, s domain.NetworkSnapshot) (domain.AuditReport, error) {
+	f.calls++
+	r.AIInsights = &domain.AIInsights{Fallback: len(s.Suspects) > 0}
+	if r.AIInsights.Fallback {
+		return r, errors.New("cut short")
+	}
+	return r, nil
+}
+
+func TestFailedAnalysisIsNotKeptAsTheLatest(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer srv.Close()
+
+	var suspects []domain.SuspectIP
+	analyst := &flakyAnalyst{}
+	w := NewAIAuditWorker(traefikinfra.NewClient(srv.URL), security.NewAuditor(), analyst, pulse.NewMonitor(0.1), time.Minute, "").
+		WithSuspects(func() []domain.SuspectIP { return suspects })
+
+	w.runOnce()
+	suspects = []domain.SuspectIP{{IP: "198.51.100.1"}}
+	w.runOnce()
+	if !w.LatestInsights().Fallback {
+		t.Fatal("the failure is not shown")
+	}
+	suspects = nil
+	w.runOnce()
+	if w.LatestInsights().Fallback || analyst.calls != 3 {
+		t.Errorf("still showing the failure after %d AI calls", analyst.calls)
 	}
 }

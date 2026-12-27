@@ -11,11 +11,19 @@ import (
 	"time"
 )
 
+const (
+	// DefaultMaxTokens is the most the model may write in one reply, unless configured.
+	DefaultMaxTokens = 4096
+	// replyTimeout is enough for a slow server to write DefaultMaxTokens.
+	replyTimeout = 5 * time.Minute
+)
+
 // Client talks to a vLLM server's OpenAI-compatible /v1/chat/completions endpoint.
 type Client struct {
 	baseURL    string
 	model      string
 	apiKey     string // sent as "Authorization: Bearer <key>"; empty = no header
+	maxTokens  int    // most the model may write in one reply
 	httpClient *http.Client
 }
 
@@ -24,14 +32,22 @@ type Client struct {
 // apiKey the Bearer token (empty string disables the header).
 func NewClient(baseURL, model, apiKey string) *Client {
 	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		model:   model,
-		apiKey:  apiKey,
+		baseURL:   strings.TrimRight(baseURL, "/"),
+		model:     model,
+		apiKey:    apiKey,
+		maxTokens: DefaultMaxTokens,
 		httpClient: &http.Client{
-			// AI calls can be slow with large contexts — allow up to 5 minutes.
-			Timeout: 300 * time.Second,
+			Timeout: replyTimeout,
 		},
 	}
+}
+
+// WithMaxTokens changes how much the model may write in one reply, and allows longer
+// replies more time.
+func (c *Client) WithMaxTokens(n int) *Client {
+	c.maxTokens = n
+	c.httpClient.Timeout = max(replyTimeout, replyTimeout*time.Duration(n)/DefaultMaxTokens)
+	return c
 }
 
 // Ping returns true if the vLLM server is reachable.
@@ -53,8 +69,8 @@ func (c *Client) Chat(systemPrompt, userContent string) (reply string, usage Usa
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userContent},
 		},
-		Temperature:        0.1,  // low temperature for deterministic security analysis
-		MaxTokens:          4096, // enough for structured JSON response
+		Temperature:        0.1, // low temperature for deterministic security analysis
+		MaxTokens:          c.maxTokens,
 		ChatTemplateKwargs: map[string]bool{"enable_thinking": false},
 	}
 
@@ -90,7 +106,22 @@ func (c *Client) Chat(systemPrompt, userContent string) (reply string, usage Usa
 		return "", Usage{}, fmt.Errorf("vLLM returned no choices")
 	}
 
-	return chatResp.Choices[0].Message.Content, chatResp.Usage, nil
+	first := chatResp.Choices[0]
+	chatResp.Usage.Truncated = first.FinishReason == "length"
+	return first.Message.Content, chatResp.Usage, nil
+}
+
+// ExplainBadReply adds to err, from reading a JSON reply, why the reply was unusable.
+func ExplainBadReply(err error, reply string, usage Usage) error {
+	switch {
+	case strings.TrimSpace(reply) == "" && usage.Truncated:
+		return fmt.Errorf("the model used all its tokens (%d) without answering, probably on reasoning: %w", usage.CompletionTokens, err)
+	case strings.TrimSpace(reply) == "":
+		return fmt.Errorf("the model sent an empty reply: %w", err)
+	case usage.Truncated:
+		return fmt.Errorf("the reply was cut short at %d tokens, see VLLM_MAX_TOKENS: %w", usage.CompletionTokens, err)
+	}
+	return err
 }
 
 // ── OpenAI-compatible request / response DTOs ─────────────────────────────
@@ -119,7 +150,8 @@ type chatResponse struct {
 }
 
 type choice struct {
-	Message message `json:"message"`
+	Message      message `json:"message"`
+	FinishReason string  `json:"finish_reason"` // "length" = cut at a token limit
 }
 
 // Usage is exported so the analyst can surface it in domain.AIInsights.
@@ -127,4 +159,6 @@ type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+
+	Truncated bool `json:"-"` // the reply stopped at a token limit
 }
