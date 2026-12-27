@@ -3,6 +3,7 @@ package auth
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -135,4 +136,48 @@ func TestTOTPWithoutAPasswordClosesTheDashboard(t *testing.T) {
 	if w := loginWithCode(g, "203.0.113.5", "any", currentCode(g)); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("login: status %d, want 503", w.Code)
 	}
+}
+
+// slowBody says when it starts being read and then blocks until released.
+type slowBody struct{ reading, release chan struct{} }
+
+func (b slowBody) Read([]byte) (int, error) {
+	close(b.reading)
+	<-b.release
+	return 0, io.EOF
+}
+
+func TestSlowTOTPRequestDoesNotHoldUpLogins(t *testing.T) {
+	g, session := newFileGuard(t, filepath.Join(t.TempDir(), "totp"))
+	post(g.HandleTOTPSetup, session, "")
+	for name, h := range map[string]http.HandlerFunc{"enable": g.HandleTOTPEnable, "disable": g.HandleTOTPDisable} {
+		if name == "disable" {
+			if err := g.RequireTOTP(testTOTPSecret(t)); err != nil {
+				t.Fatal(err)
+			}
+			g.second.fixed = false
+		}
+		body := slowBody{make(chan struct{}), make(chan struct{})}
+		req := httptest.NewRequest(http.MethodPost, "/", body)
+		req.AddCookie(session)
+		done := make(chan struct{})
+		go func() { defer close(done); h(httptest.NewRecorder(), req) }()
+		<-body.reading
+		if !g.second.mu.TryRLock() {
+			t.Errorf("%s: logins wait for the request", name)
+		} else {
+			g.second.mu.RUnlock()
+		}
+		close(body.release)
+		<-done
+	}
+}
+
+func testTOTPSecret(t *testing.T) string {
+	t.Helper()
+	secret, err := NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return secret
 }

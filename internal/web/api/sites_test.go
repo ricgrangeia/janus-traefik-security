@@ -22,7 +22,7 @@ func newSitesTestServer(t *testing.T) *Server {
 			_, _ = w.Write([]byte(`[]`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"routers":{"app@docker":{"entryPoints":["websecure"],"service":"app","rule":"Host(` + "`app.test`" + `)","priority":16,"status":"enabled"}}}`))
+		_, _ = w.Write([]byte(`{"routers":{"app@docker":{"entryPoints":["websecure"],"service":"app","rule":"Host(` + "`app.test`" + `)","priority":16,"status":"enabled"},"tenants@docker":{"entryPoints":["websecure"],"service":"app","rule":"HostRegexp(` + "`^[a-z]+[.]other[.]test$`" + `)","priority":100,"status":"enabled"}}}`))
 	}))
 	t.Cleanup(traefikAPI.Close)
 	dir := t.TempDir()
@@ -52,6 +52,23 @@ func TestSiteOptionsAreStored(t *testing.T) {
 	}
 	if got.Login != "app" || got.RateLimit != "normal" || len(got.AllowedIPs) != 1 || got.AllowedIPs[0] != "10.0.0.0/8" || !got.HasRules || got.Active {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSiteRuleShownWithoutDomain(t *testing.T) {
+	s := newSitesTestServer(t)
+	for router, want := range map[string]string{
+		"app@docker":     "",
+		"tenants@docker": "HostRegexp(`^[a-z]+[.]other[.]test$`)",
+	} {
+		rec := doAccess(t, s, http.MethodGet, "/api/v1/site?router="+router)
+		var got SiteDTO
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Rule != want || got.HasDomain != (want == "") {
+			t.Errorf("%s: rule %q, has_domain %v", router, got.Rule, got.HasDomain)
+		}
 	}
 }
 

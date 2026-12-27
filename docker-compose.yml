@@ -73,6 +73,7 @@ services:
       JANUS_ADMIN_PASSWORD_HASH: ${JANUS_ADMIN_PASSWORD_HASH}
       # Second login step. Empty = turn it on in the dashboard ("Login code").
       JANUS_TOTP_SECRET: ${JANUS_TOTP_SECRET:-}
+      JANUS_TOTP_PATH: ${JANUS_TOTP_PATH:-/app/data/totp_secret}
       # Optional bearer token for scripted API access (Authorization: Bearer ...).
       JANUS_API_TOKEN: ${JANUS_API_TOKEN:-}
       # Self-heal: on every (re)start, detect our own public IP (via an external

@@ -107,6 +107,7 @@ func (g *Guard) HandleTOTPSetup(w http.ResponseWriter, r *http.Request) {
 
 // HandleTOTPEnable turns the code on, once a code proves that the app has the secret.
 func (g *Guard) HandleTOTPEnable(w http.ResponseWriter, r *http.Request) {
+	code := readCode(w, r) // before the lock: logins must not wait for a slow request
 	g.second.mu.Lock()
 	defer g.second.mu.Unlock()
 	if !g.canChangeTOTP(w, r) {
@@ -117,7 +118,7 @@ func (g *Guard) HandleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := newTOTPVerifier(g.second.pending)
-	if err != nil || !v.verify(readCode(w, r)) {
+	if err != nil || !v.verify(code) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "wrong code — check the clock of the server and of the phone"})
 		return
 	}
@@ -136,6 +137,7 @@ func (g *Guard) HandleTOTPEnable(w http.ResponseWriter, r *http.Request) {
 
 // HandleTOTPDisable turns the code off. It asks for a code, so that an open session is not enough.
 func (g *Guard) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
+	code := readCode(w, r) // before the lock: logins must not wait for a slow request
 	g.second.mu.Lock()
 	defer g.second.mu.Unlock()
 	if !g.canChangeTOTP(w, r) {
@@ -149,7 +151,7 @@ func (g *Guard) HandleTOTPDisable(w http.ResponseWriter, r *http.Request) {
 		writeTooManyAttempts(w)
 		return
 	}
-	if !g.second.verifier.verify(readCode(w, r)) {
+	if !g.second.verifier.verify(code) {
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "wrong code"})
 		return
 	}

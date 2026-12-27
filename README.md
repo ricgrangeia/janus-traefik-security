@@ -1,7 +1,7 @@
 # Janus — Traefik Security Bridge
 
 [![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.5.0-6366f1)
+![Version](https://img.shields.io/badge/version-1.5.1-6366f1)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 

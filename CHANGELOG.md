@@ -6,6 +6,19 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.1] — 2026-12-27
+
+### Changed
+
+- The options of a route without a fixed domain explain that this is not an error and that they apply only to that route, and show its rule
+
+### Fixed
+
+- `JANUS_TOTP_PATH` in `.env` had no effect, because `docker-compose.yml` did not pass it to the container
+- A slow request to turn the authenticator code on or off could hold up logins
+
+---
+
 ## [1.5.0] — 2026-12-27
 
 ### Added

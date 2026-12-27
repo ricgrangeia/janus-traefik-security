@@ -143,8 +143,9 @@ type SiteDTO struct {
 	Active   bool     `json:"active"` // Traefik is enforcing the rules
 	Warning  string   `json:"warning,omitempty"`
 
-	HasDomain bool     `json:"has_domain"` // false: other routers may serve the same address
-	Uncovered []string `json:"uncovered"`  // routers that may serve its domains without the rules
+	HasDomain bool     `json:"has_domain"`     // false: other routers may serve the same address
+	Rule      string   `json:"rule,omitempty"` // rule of the only router, when HasDomain is false
+	Uncovered []string `json:"uncovered"`      // routers that may serve its domains without the rules
 }
 
 // AccessPageDTO is the response of GET /api/v1/access.

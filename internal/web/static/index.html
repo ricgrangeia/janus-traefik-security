@@ -541,6 +541,10 @@
         <p class="text-amber-500 mt-1">Everyone else gets a 403, you included if your IP is not here. Does not work on domains behind the Cloudflare proxy.</p>
       </div>
       <p id="site-state" class="text-gray-500"></p>
+      <div id="site-nodomain" class="hidden text-gray-400">
+        <p>ℹ This route has no fixed domain: it may match many, such as every subdomain. That is not an error. The options apply only to this route; if another one serves the same addresses, set them there too.</p>
+        <p id="site-rule" class="font-mono text-gray-500 break-all mt-1"></p>
+      </div>
       <p id="site-uncovered" class="hidden text-amber-500 break-words"></p>
       <p id="site-result" class="hidden" role="status"></p>
       <button id="site-save" type="submit" class="px-4 py-1.5 rounded bg-indigo-700 hover:bg-indigo-600 disabled:opacity-50 text-white font-semibold transition">Save</button>
@@ -1267,6 +1271,7 @@ async function openSiteOptions(router) {
   siteEl('title').textContent = router;
   siteEl('routers').textContent = '';
   siteEl('state').textContent = 'Loading…';
+  siteEl('nodomain').classList.add('hidden');
   siteEl('uncovered').classList.add('hidden');
   siteResult('');
   siteEl('save').disabled = true; // until the current options are known
@@ -1309,11 +1314,10 @@ function showSiteState(d) {
   siteEl('state').textContent = !d.has_rules ? 'No rules in Traefik for this site.'
     : d.active ? '✓ Traefik is applying these rules.'
     : '⏳ Traefik is not applying these rules yet.';
-  const gap = !d.has_domain ? 'This route has no Host() rule: other routes may serve the same address without these options.'
-    : d.uncovered.length ? '⚠ These routes may also serve this site, and the options do not apply to them: ' + d.uncovered.join(', ')
-    : '';
-  siteEl('uncovered').textContent = gap;
-  siteEl('uncovered').classList.toggle('hidden', !gap);
+  siteEl('nodomain').classList.toggle('hidden', d.has_domain);
+  siteEl('rule').textContent = d.rule || '';
+  siteEl('uncovered').textContent = '⚠ These routes may also serve this site, and the options do not apply to them: ' + d.uncovered.join(', ');
+  siteEl('uncovered').classList.toggle('hidden', !d.uncovered.length);
 }
 
 async function saveSiteOptions() {
