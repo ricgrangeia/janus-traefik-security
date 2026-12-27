@@ -1,377 +1,399 @@
 # Janus — Traefik Security Bridge
 
-> **Version:** 1.3.0 · **License:** MIT · **Stack:** Go 1.25 · Docker · Tailwind CSS
+[![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-1.4.0-6366f1)
+![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Janus is a lightweight Go sidecar that runs alongside Traefik and bridges the gap between **DevOps** (who configures the proxy) and **Developers** (who need to understand what is exposed and how). It surfaces security gaps, detects active attacks, blocks hostile IPs, and delivers AI-powered threat intelligence — all from a single embedded dashboard.
+Janus runs next to Traefik and answers three questions: **what am I exposing, who is attacking it, and how do I stop them?** It is a single Go container with its own dashboard. It scores the security of every route, shows who visits your server and from where, and has Traefik refuse the hostile IPs.
 
----
+**Your sites do not depend on it.** Janus writes the rules and Traefik enforces them by itself, so if Janus stops, the sites and the blocks keep working. The one exception is the older [`janus-gate`](#moving-away-from-janus-gate) middleware.
 
-## Architecture
+![How Janus works with Traefik](docs/infographic.svg)
 
-![Janus Architecture](docs/infographic.svg)
+## Contents
 
-Janus sits inside the same Docker network as Traefik (`proxy-network`) and polls Traefik's internal REST API. Live traffic does not pass through it: Janus writes the blocked IPs and the rules of each site to files that Traefik watches, and Traefik enforces them even while Janus is down. The exception is the older `janus-gate` middleware: routers that use it depend on Janus being up (see [Shield Setup](#shield-setup-traefik-integration)).
-
----
-
-## Feature Overview
-
-| # | Stage | Feature |
-| --- | --- | --- |
-| 1 | Foundation | Security Scorer, Pulse Monitor, embedded SPA |
-| 2–3 | AI Integration | vLLM / Qwen threat analysis, chain-of-thought, per-router attack surface |
-| 4 | Remediation | Copy-Fix snippets, Telegram alerts, audit history |
-| 5 | Policy Engine | Custom middleware policies, configuration drift detection, AI consult |
-| 6 | SQLite Memory | Persistent audit history, 30-day score trend |
-| 7 | Active Defense | IP blocklist (Shield), auto Fail2Ban, manual block/unblock |
-| 7.1 | Prison Guard | Post-ban 403 log monitoring, AI advice on manual blocks (never lifts them) |
-| 8 | Threat Intel | GeoIP enrichment, Top-20 heavy-hitter analysis, hostile cluster detection |
-| 9 | DDD Refactor | HTTP API extracted into `internal/web/api/`, graceful shutdown, unit tests |
-| 10 | Dashboard Auth | argon2id single-admin login, sessions, bearer token, login throttle |
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+- [Dashboard login](#dashboard-login)
+- [Blocking IPs](#blocking-ips)
+- [Site options](#site-options)
+- [Optional extras](#optional-extras): GeoIP, AI, Telegram, policies, dynamic IP
+- [Configuration](#configuration)
+- [API](#api)
+- [Development](#development)
 
 ---
 
-## Dashboard Tabs
+## What it does
 
-### Dashboard
-- Security Score ring gauge (0–100, color-coded)
-- Router red-flag cards sorted worst-first, each with issues, policy violations, AI reasoning, and a "📋 Copy Fix" button
-- "⚙ Options" on each site: type of login, request limit and allowed IPs (see [Site Options](#site-options))
-- Pulse Monitor: error rate per service over the last 5 minutes (from 20 requests up)
-- Janus-AI section: executive summary, chain-of-thought, shadow APIs, bot-scan alerts with "🚫 Block" buttons
-- Configuration drift orange banner
-- Intelligence History: sparkline + sortable audit table
+| Tab | What you get |
+| --- | --- |
+| **Dashboard** | A 0–100 security score, the problems of each route with a "Copy Fix" snippet, the error rate of each service, configuration changes since the last audit, and the options of each site |
+| **Policies** | Your own rules, such as "every `*admin*` route needs a login", and which routes break them |
+| **Shield** | Blocked IPs with their recent activity, manual block and unblock, trusted IPs and the admin allowlist |
+| **Access** | Every IP of the last 90 days with country, operator and verdict, a world map of the malicious ones, traffic spikes, and a history sheet for each IP |
+| **Intelligence** | AI analysis of the 20 most active IPs: verdicts, groups of attackers, countries, and a report to download |
 
-### Policies
-- Policy definitions (pattern → required middlewares)
-- Compliant / Non-Compliant status per router
-- "Ask Janus-AI" button for a 3-paragraph executive security summary over the last 100 audits
+### How the score works
 
-### Shield
+Each route starts at 100 and loses points for what is missing. The global score is the average of the routes; routes that only redirect do not count.
 
-- **Trusted IPs** — inline add/remove; immune from blocking and never flagged as hostile
-- Live blocked-IP list with SVG sparklines (30-min activity), PERSISTENT ATTACKER / COOLING DOWN AI verdict badges
-- Unblock button per IP
-- Manual IP block form (warns if target is already trusted)
-- Admin allowlist management
-- Traefik wiring instructions
+| Check | Points |
+| --- | --- |
+| `SEC-001` No authentication middleware | −40 |
+| `SEC-002` No TLS on the secure entrypoint | −30 |
+| `SEC-003` No rate limit | −20 |
+| `SEC-004` No IP allowlist | −10 |
 
-### Access
-- Every IP seen in the period (today, 7, 30 or 90 days), with filters by country and verdict, sortable columns, paging and a Block button per IP
-- World map of the HOSTILE / SUSPICIOUS IPs of the period: countries coloured by number of malicious IPs, points on the busiest cities; clicking a country filters the list
-- Clicking an IP opens its sheet: requests and classification per day over the last 90 days, top 5 paths and user agents, Shield blocks and unblocks, and Block/Unblock/Trust buttons. Shield events are only stored from this version on
-- Daily Telegram digest (`JANUS_DAILY_DIGEST_AT`): total IPs and requests, HOSTILE / SUSPICIOUS counts, top 5 countries and top 5 malicious IPs of the previous UTC day, with the same numbers the Access tab shows for that day, plus the IPs the Shield blocked that day (from the Shield history, so only since the IP sheet exists and only with the access log)
-- Traffic spike alert (`JANUS_SPIKE_ALERTS`, on by default): every minute, the requests of each country and operator (ASN) in the current UTC hour are compared with the average of the same hour on the 7 previous days. A spike is shown at the top of the Access tab and sent via Telegram if it is configured; the same country or operator is not alerted again for 1 hour, even after a restart. In the first 7 days, or for a new country or operator, the average is low and mostly the minimum applies. Needs GeoIP: IPs of unknown origin are not counted
+Sites with their own login, or public on purpose, can be marked as such in the [site options](#site-options) and stop losing points for `SEC-001`.
 
-### Intelligence
-- Top-20 most active IPs: country, city, hit count, error %, top router, AI verdict (HOSTILE / SUSPICIOUS / LEGITIMATE / UNKNOWN)
-- Hostile cluster cards (description, target pattern, member IPs)
-- Attacker nations table with threat level
-- "🔍 Run Analysis" button (triggers async LLM cycle)
-- "⬇ Download Report" — full AI-written Markdown threat assessment
+### What each part needs
+
+| To have | You need |
+| --- | --- |
+| Score, policies, Copy Fix | Traefik API |
+| Error rate per service | Traefik Prometheus metrics |
+| Blocks and site options | A rules directory shared with Traefik |
+| Access tab and spike alerts | Traefik access log in JSON |
+| Countries and operators | [GeoIP databases](#geoip) |
+| Intelligence tab, automatic blocks, reviews | An [AI server](#ai) and the access log |
 
 ---
 
-## Quick Start
+## Quick start
 
-### Prerequisites
+You need Docker with Compose and a running Traefik v3.
 
-- Docker + Docker Compose
-- An existing Traefik container attached to a Docker network named `proxy-network`
+### 1. Prepare Traefik
 
-### Run
+Add this to the Traefik you already have:
 
-```bash
-# 1. Clone
-git clone https://github.com/ricgrangeia/janus-traefik-security.git
-cd janus-traefik-security
-
-# 2. Copy and review environment config
-cp .env.example .env
-
-# 3. Start
-docker compose up --build -d
-
-# 4. Open the dashboard
-open http://localhost:9090
+```yaml
+services:
+  traefik:
+    command:
+      # API and metrics, which Janus reads through the Docker network
+      - --api.insecure=true
+      - --metrics.prometheus=true
+      # Directory where Janus writes the rules
+      - --providers.file.directory=/rules
+      - --providers.file.watch=true
+      # Access log
+      - --accesslog=true
+      - --accesslog.format=json
+      - --accesslog.filepath=/var/log/traefik/access.log
+      - --accesslog.fields.headers.names.User-Agent=keep
+    volumes:
+      - /opt/traefik/rules:/rules
+      - /var/log/traefik:/var/log/traefik
+    networks:
+      - proxy-network
 ```
 
----
+> ⚠ `--api.insecure=true` opens the Traefik API on port 8080 with no password. **Do not publish that port** (`8080:8080`): Janus reaches it through `proxy-network`.
 
-## Environment Variables
+Do not filter the access log by status code, or Janus will not see all the traffic.
 
-### Core
+### 2. Get Janus
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `TRAEFIK_API_URL` | `http://traefik:8080` | Base URL of Traefik's API |
-| `JANUS_PORT` | `9090` | Port Janus listens on |
-| `JANUS_ENV` | `production` | Environment label sent to the AI |
-| `JANUS_ALERT_THRESHOLD` | `0.10` | Pulse alert threshold (0.0–1.0) |
-| `JANUS_POLICIES_PATH` | `/configs/policies.json` | Custom security policies file |
-| `JANUS_KNOWN_MIDDLEWARES` | *(empty)* | Comma-separated list of trusted middleware names |
+```bash
+git clone https://github.com/ricgrangeia/janus-traefik-security.git
+cd janus-traefik-security
+cp .env.example .env
 
-### AI (vLLM)
+# Janus joins two existing networks. Create the ones you do not have:
+docker network create proxy-network   # shared with Traefik
+docker network create ai-network      # shared with the AI server; needed even without one
+```
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `VLLM_API_URL` | *(empty)* | vLLM base URL — AI features disabled when unset |
-| `VLLM_MODEL` | `qwen2.5-7b-instruct` | Model name to request |
-| `VLLM_API_KEY` | *(empty)* | API key (if required) |
-| `JANUS_AUDITORIA_INTERVAL` | `480` | AI audit interval in seconds (was `JANUS_AI_INTERVAL`) |
-| `JANUS_THREAT_INTERVAL` | `0` | Threat intel interval in seconds, 0 = manual only (was `JANUS_INTEL_INTERVAL`) |
-| `JANUS_BANREVIEW_INTERVAL` | `1800` | Ban review interval in seconds |
-| `JANUS_AI_TRACE_PATH` | `/logs/ai_audit_trace.json` | JSONL trace file path |
+In `.env`, leave `VLLM_API_URL` empty if you have no AI server, and set `TRAEFIK_LOG_DIR` if the log is not in `/var/log/traefik`.
 
-### Persistence
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `JANUS_DB_PATH` | `/app/data/janus.db` | SQLite database path (empty = JSON fallback) |
-| `JANUS_ACCESS_RETENTION_DAYS` | `90` | Days of daily per-IP access summary kept in SQLite (needs `JANUS_DB_PATH` and `JANUS_ACCESS_LOG_PATH`) |
-| `JANUS_HISTORY_PATH` | `/logs/audit_history.json` | JSON history path (legacy fallback) |
-
-### Shield (Active Defense)
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `JANUS_SHIELD_PATH` | `/rules/janus-middleware.yaml` | Traefik dynamic-config file with the blocked IPs and the `janus-gate` middleware. The rules of the sites go to `janus-sites.yaml` in the same directory |
-| `JANUS_BLOCK_ENTRYPOINTS` | `websecure` | Comma-separated HTTPS entrypoints where Traefik refuses the blocked IPs; `off` leaves it to `janus-gate` |
-| `JANUS_AUTO_BLOCK_MIN` | `10` | Min AI severity (1–10) to trigger auto-block. Only IPs that the access log shows misbehaving can be blocked (same `JANUS_INTEL_AUTOBLOCK_MIN_HITS` / `_MIN_ERROR_RATE` gates); works without Telegram |
-| `JANUS_ACCESS_LOG_PATH` | `/logs/access.log` | Traefik JSON access log path |
-| `JANUS_AUTO_WHITELIST_OWN_IP` | `false` | On every (re)start, auto-detect Janus's own public IP and add it to the admin whitelist + trusted whitelist. See [Self-Heal](#self-heal-recovering-from-a-dynamic-ip) below |
-
-### Threat Intelligence
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `JANUS_GEOIP_DB_PATH` | `/app/data/GeoLite2-City.mmdb` | MaxMind GeoLite2-City database path (optional) |
-| `JANUS_GEOIP_ASN_DB_PATH` | `/app/data/GeoLite2-ASN.mmdb` | MaxMind GeoLite2-ASN database path (optional but recommended — feeds the LLM the operating organisation, e.g. "Amazon", "Hetzner", which dramatically reduces false HOSTILE labels on monitoring/crawler traffic) |
-
-### Authentication
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `JANUS_ADMIN_PASSWORD_HASH` | *(empty)* | argon2id PHC hash — when unset, the dashboard is **unauthenticated**. Generate with `janus hash-password`. |
-| `JANUS_BIND` | `0.0.0.0` | Host address the port is published on. Use `127.0.0.1` unless you open `host:9090` from another machine |
-| `JANUS_API_TOKEN` | *(empty)* | Optional bearer token for scripted access (`Authorization: Bearer …`) |
-
-Generate a hash:
+### 3. Set a password
 
 ```bash
 docker compose run --rm janus hash-password
-# type the password and paste the output into .env, between single quotes:
-# JANUS_ADMIN_PASSWORD_HASH='...'
 ```
 
-Sessions are in-memory (restart = re-login), `HttpOnly` + `SameSite=Strict` cookies, `Secure` flag auto-set when served over HTTPS. Login throttle: 5 attempts / 15 min per IP, and 2 password checks at a time. `X-Forwarded-For` is only trusted when the request comes from the host in `TRAEFIK_API_URL`.
+Type a password and paste the result into `.env`, **between single quotes**:
 
-> ⚠ **The hash contains `$`, which Docker Compose expands.** Pasted as it is, parts of it disappear and every login fails with "invalid credentials". Use the form for the place where you put it, **never both together**:
->
-> - In the `.env` file, single quotes and the hash untouched:
->   ```env
->   JANUS_ADMIN_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>'
->   ```
-> - Directly in `docker-compose.yml`, no quotes and every `$` doubled:
->   ```yaml
->   JANUS_ADMIN_PASSWORD_HASH: $$argon2id$$v=19$$m=65536,t=3,p=4$$<salt>$$<hash>
->   ```
->
-> Verify with:
->
-> ```bash
-> docker inspect <janus-container> --format '{{range .Config.Env}}{{println .}}{{end}}' | grep JANUS_ADMIN
-> ```
->
-> You should see single `$` signs matching the generator output. If you use **Portainer's "Environment variables" panel** (key/value inputs, not the stack YAML), paste the raw hash as-is — that UI stores the literal value and no doubling is needed.
+```env
+JANUS_ADMIN_PASSWORD_HASH='$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>'
+```
 
-### Alerts
+> ⚠ Without this, anyone who reaches the port controls Janus.
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | *(empty)* | Telegram bot token (alerts disabled when unset) |
-| `TELEGRAM_CHAT_ID` | *(empty)* | Target Telegram chat ID |
-| `TELEGRAM_SEVERITY_THRESHOLD` | `8` | Min severity to trigger a Telegram alert |
-| `JANUS_DAILY_DIGEST_AT` | *(empty)* | UTC time `HH:MM` to send the previous day's digest via Telegram; empty = disabled. Needs `JANUS_DB_PATH` and Telegram. If Janus starts after that time without having sent yesterday's digest, it sends it at startup; the same day is never sent twice. UTC matches Portugal in winter and is 1 h behind in summer |
-| `JANUS_SPIKE_ALERTS` | `true` | Traffic spike alerts: a spike is when the requests of a country or operator in the current UTC hour are ≥ `JANUS_SPIKE_MIN_REQUESTS` and > `JANUS_SPIKE_FACTOR` × the average of the same hour on the 7 previous days. Needs `JANUS_DB_PATH`, `JANUS_ACCESS_LOG_PATH` and GeoIP; Telegram is optional. `false` = disabled |
-| `JANUS_SPIKE_FACTOR` | `5` | How many times the usual traffic counts as a spike (≥ 1) |
-| `JANUS_SPIKE_MIN_REQUESTS` | `200` | Minimum requests in the hour before a spike is alerted (≥ 1) |
-| `TELEGRAM_API_URL` | `https://api.telegram.org` | Bot API server (proxy or tests) |
+### 4. Start
 
-> **Portainer:** set these directly in the stack's "Environment variables" panel. No `.env` file needed.
+```bash
+docker compose up --build -d
+```
+
+Open <http://localhost:9090>. With the `JANUS_BIND=127.0.0.1` of `.env.example`, the port only answers on the server itself. To reach the dashboard from elsewhere, publish it through Traefik over HTTPS, like any other site.
 
 ---
 
-## API Reference
+## Dashboard login
 
-| Method | Path | Description |
-| --- | --- | --- |
-| `GET` | `/api/status` | Full security audit snapshot |
-| `GET` | `/api/v1/ai-insights` | Latest AI analysis JSON |
-| `GET` | `/api/v1/ai/consult` | On-demand executive AI summary |
-| `GET` | `/api/v1/history` | Audit history (last 100 entries) |
-| `GET` | `/api/v1/trend?days=N` | Score trend (SQLite, default 30 days) |
-| `GET` | `/api/v1/shield` | Blocked IPs + activity sparklines + AI verdicts |
-| `POST` | `/api/v1/shield/block` | Block an IP — body: `{"ip":"x.x.x.x"}` |
-| `POST` | `/api/v1/shield/unblock` | Unblock an IP — body: `{"ip":"x.x.x.x"}` |
-| `GET` | `/api/v1/site?router=NAME` | Options of the site of a router, and whether Traefik is applying them |
-| `PUT` | `/api/v1/site` | Replace them — body: `{"router":"app@docker","login":"app","rate_limit":"relaxed","allowed_ips":[]}`; `login` = `app`/`traefik`/`public`/empty, `rate_limit` = `normal`/`relaxed`/empty |
-| `GET` | `/api/v1/intel` | Latest threat intelligence report JSON |
-| `POST` | `/api/v1/intel/analyze` | Trigger background intel analysis |
-| `GET` | `/api/v1/intel/report` | Download Markdown threat report |
-| `GET` | `/api/v1/access` | Per-IP access list — params: `days, country, verdict, sort, order, page, page_size` |
-| `GET` | `/api/v1/access/map?days=N` | Countries and cities with malicious (HOSTILE / SUSPICIOUS) IPs |
-| `GET` | `/api/v1/access/ip/{ip}?days=N` | IP sheet: days, top paths and user agents, Shield events — `N` = 1/7/30/90 (default 90); 400 if the IP is invalid, 404 if there is no data |
+There is one administrator, with a password and an optional second step.
+
+### Second step with an authenticator app
+
+It works with Bitwarden Authenticator and other apps of 6-digit codes (TOTP).
+
+```bash
+docker compose run --rm janus totp-setup   # shows a QR code and a line for .env
+# scan the code, paste the JANUS_TOTP_SECRET=... line into .env, and then:
+docker compose up -d
+```
+
+- Each code works only once and changes every 30 seconds, so the clock of the server must be right.
+- After the right password, 5 wrong codes close the login to everyone for 15 minutes. Restarting Janus opens it.
+- **Lost the phone?** Empty `JANUS_TOTP_SECRET` and run `docker compose up -d` again.
+- With your own compose file, add `JANUS_TOTP_SECRET: ${JANUS_TOTP_SECRET:-}` to `environment`.
+
+### Good to know
+
+- Five failed logins in 15 minutes lock that IP out.
+- Sessions end after 8 hours without use, or when Janus restarts.
+- `JANUS_API_TOKEN` is for scripts (`Authorization: Bearer …`) and does not ask for a code. Leave it empty if you do not need it.
+- `X-Forwarded-For` is only trusted when it comes from the host in `TRAEFIK_API_URL`.
+
+<details>
+<summary><b>"invalid credentials" with the right password?</b></summary>
+
+The hash contains `$`, which Docker Compose replaces. Use the form for the place where you put it, never both together:
+
+- In `.env`, single quotes and the hash untouched: `JANUS_ADMIN_PASSWORD_HASH='$argon2id$v=19$...'`
+- Directly in `docker-compose.yml`, no quotes and every `$` doubled: `JANUS_ADMIN_PASSWORD_HASH: $$argon2id$$v=19$$...`
+- In the "Environment variables" panel of Portainer, the hash as it is.
+
+Check what the container received; it must have single `$` signs:
+
+```bash
+docker inspect janus --format '{{range .Config.Env}}{{println .}}{{end}}' | grep JANUS_ADMIN
+```
+
+</details>
 
 ---
 
-## Project Structure
+## Blocking IPs
 
-```text
-janus/
-├── cmd/janus/main.go              # Wiring only: config, DI, worker & server lifecycle
-├── go.mod                         # Go 1.25; minimal external deps
-├── Dockerfile                     # Multi-stage → scratch image
-├── docker-compose.yml             # Joins proxy-network + ai-network
-├── .env.example                   # All environment variables documented
-├── VERSION                        # SemVer (currently 1.3.0)
-├── CHANGELOG.md                   # Full release history
-├── configs/
-│   └── policies.json              # Default security policies (embedded)
-├── docs/
-│   └── infographic.svg            # Architecture diagram
-├── domain/                        # Pure domain layer — zero external deps
-│   ├── analyst.go                 # AIInsights, RouterInsight, AggressivityAlert
-│   ├── audit.go                   # AuditReport, RouterAudit, SecurityIssue
-│   └── policy.go                  # Policy, DriftAlert
-└── internal/
-    ├── app/                       # Application / use-case layer
-    │   ├── consult.go             # ExecutiveSummary use case
-    │   ├── drift.go               # DetectDrift
-    │   ├── intel.go               # ThreatIntelService
-    │   ├── policy.go              # CheckPolicies, LoadPolicies
-    │   ├── remediation.go         # FormatDockerLabels
-    │   ├── review.go              # BanReviewWorker
-    │   ├── trace.go               # JSONL audit trace writer
-    │   └── worker.go              # AIAuditWorker (60-second ticker)
-    ├── infrastructure/
-    │   ├── firewall/shield.go     # ShieldService (blocklist YAML)
-    │   ├── geoip/reader.go        # MaxMind GeoLite2 wrapper
-    │   ├── llm/                   # vLLM client + all system prompts
-    │   ├── logs/                  # AccessLogTailer + TrafficAnalyzer
-    │   ├── storage/               # SQLiteRepository + JSON Repository
-    │   ├── telegram/notifier.go   # Telegram alert sender
-    │   └── traefik/               # Traefik API client + ACL mapper
-    ├── pulse/                     # Prometheus text-format parser
-    ├── security/                  # Security Scorer
-    └── web/
-        ├── api/                   # HTTP adapter
-        │   ├── dto.go             # JSON response DTOs (Anti-Corruption Layer)
-        │   ├── converters.go      # domain → DTO mappers
-        │   └── server.go          # Server struct + route registration
-        ├── auth/                  # Single-admin auth (argon2id, sessions, guard)
-        └── static/
-            ├── index.html         # Embedded Tailwind SPA (4 tabs)
-            └── login.html         # Sign-in page
-```
+Traefik refuses the blocked IPs on every site of the `websecure` entrypoint. If yours has another name, set `JANUS_BLOCK_ENTRYPOINTS`.
 
----
+- **Manual blocks** are permanent until you remove them.
+- **Automatic blocks** start at 30 minutes and grow with each repeat within 24 hours, up to 24 hours. They need the AI server, and only reach IPs that the access log shows misbehaving.
+- **Trusted IPs** are never blocked.
+- While Janus is down there are no new blocks, and the temporary ones last until it is back.
 
-## Shield Setup (Traefik Integration)
-
-For the IP blocklist to take effect in Traefik, mount the rules directory and enable the file provider:
-
-```yaml
-# traefik/docker-compose.yml (excerpt)
-command:
-  - --providers.file.directory=/rules
-  - --providers.file.watch=true
-  - --accesslog=true
-  - --accesslog.filepath=/logs/access.log
-  - --accesslog.format=json
-volumes:
-  - /opt/traefik/rules:/rules
-  - /opt/janus/logs:/logs
-```
-
-That is all: Traefik refuses the blocked IPs on every site of the `websecure` entrypoint. If yours has another name, set `JANUS_BLOCK_ENTRYPOINTS`. While Janus is down there are no new blocks, and the temporary ones last until it is back.
-
-Traefik looks at the address that connects to it, so on domains behind a proxy such as Cloudflare it sees the proxy and not the visitor.
+> ⚠ **Behind Cloudflare or another proxy**, Traefik sees the address of the proxy and not the visitor's. Do not block those addresses, and do not limit those sites to a list of IPs: you would shut out real visitors.
 
 ### Moving away from `janus-gate`
 
-Up to 1.2, blocking needed the `janus-gate@file` middleware. It is a `forwardAuth`: Traefik asks Janus before every request, and the sites that use it stop while Janus is down. It still works. To stop depending on it:
+Up to 1.2, blocking needed the `janus-gate@file` middleware, with which Traefik asks Janus before every request. It still works, but the sites that use it stop while Janus is down. To stop depending on it:
 
 1. Update Janus and block a test IP. The Shield tab must say "refused by Traefik on every HTTPS site".
 2. Remove `janus-gate@file` from Traefik (`--entrypoints.websecure.http.middlewares=janus-gate@file`) and from the labels of the sites, and recreate those containers.
 
 To go back, add it again. HTTP entrypoints that serve sites without redirecting to HTTPS still need it.
 
-## Site Options
+---
 
-The "⚙ Options" button of each router sets, for all the routers of the same domain:
+## Site options
 
-- **Login** — whether the application has its own login, is protected in Traefik or is public on purpose. It only changes the score and the suggestions; it does not add a login.
-- **Request limit per visitor** — normal (50 per second, bursts of 100) or relaxed (100 per second, bursts of 300).
-- **Who can enter** — everyone, or only some IPs and ranges.
+The "⚙ Options" button of each route applies to every route of the same domain, without touching the compose file of the site:
 
-For the last two, Janus writes to `janus-sites.yaml` a copy of the routers of the site, with a priority one point higher and the extra rules. The compose file of the site is not touched. The copies follow the changes of the original within about 10 seconds while Janus is up; a change made while Janus is down only counts when it is back. Routers without a `Host()` rule are treated as separate sites. Needs SQLite (`JANUS_DB_PATH`).
+- **Login:** the application has its own login, is protected in Traefik, or is public on purpose. It only changes the score and the suggestions; it does not add a login.
+- **Request limit per visitor:** normal (50 per second, bursts of 100) or relaxed (100 per second, bursts of 300).
+- **Who can enter:** everyone, or only some IPs and ranges.
+
+<details>
+<summary><b>How it works</b></summary>
+
+For the limit and the IPs, Janus writes to `janus-sites.yaml` a copy of the routers of the site, with the extra rules and a priority one point higher. The copies follow changes to the originals within about 10 seconds; a change made while Janus is down only counts when it is back. Routers without a `Host()` rule are treated as separate sites.
+
+</details>
 
 ---
 
-## Self-Heal (recovering from a dynamic IP)
+## Optional extras
 
-If your ISP hands out a dynamic public IP that changes every few months, you can end up locked out of the admin routes / dashboard after it rotates — the old IP is still in the whitelists, the new one isn't.
+### GeoIP
 
-Set `JANUS_AUTO_WHITELIST_OWN_IP=true` to fix this: on every start (including a plain container restart), Janus queries an external IP-echo service (`api.ipify.org`, falling back to `ifconfig.me` / `icanhazip.com`) to learn the public IP it's reachable from, then adds it to:
+Shows the country, city and operator of each IP, and is needed for the map and the spike alerts.
 
-- the **admin whitelist** (`janus-admin-whitelist@file` Traefik `ipAllowList`)
-- the **trusted whitelist** (Shield immunity — never auto-blocked or flagged HOSTILE)
+1. Create a free account at [MaxMind](https://www.maxmind.com).
+2. Download `GeoLite2-City.mmdb` and `GeoLite2-ASN.mmdb`.
+3. Put both in `/opt/janus/data/` and restart Janus.
 
-So when you get locked out, just restart the `janus` container (e.g. the Restart button in Portainer) — no config editing, no remembering IPs.
+The second one tells who operates the address, such as Amazon or Hetzner, which helps the AI not to mistake monitoring services for attackers. Without the files Janus still works and shows `--`.
 
-> This only makes sense when you access the dashboard from the same network Janus is exposed on (the common case for a home/self-hosted deployment) — the IP the echo service sees is the network's public IP, not your personal machine's IP if you're connecting remotely from elsewhere.
+### AI
 
-Old IPs are never removed automatically. Prune stale entries yourself from the **Shield** tab — each admin-whitelist and trusted-whitelist IP has a **×** button to remove it.
+Set `VLLM_API_URL` to a [vLLM](https://github.com/vllm-project/vllm) server, or another one with an OpenAI-compatible API, reachable through `ai-network`. The AI explains the problems found, looks for scans and exposed APIs, classifies the most active IPs and comments on manual blocks. **It receives the names of your routes and the IPs of your visitors**, so prefer a server of your own.
 
-## GeoIP Setup (Threat Intelligence)
+### Telegram
 
-1. Register for a free MaxMind account at <https://www.maxmind.com>
-2. Download `GeoLite2-City.mmdb`
-3. Place it in the `data/` volume: `/opt/janus/data/GeoLite2-City.mmdb`
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to be told about threats, automatic blocks and unblocks, and traffic spikes. `JANUS_DAILY_DIGEST_AT` adds a daily summary.
 
-If the file is absent, Janus starts normally — geo fields will show `--`.
+A **spike** is when the requests of a country or operator in the current hour are above `JANUS_SPIKE_FACTOR` times the average of the same hour on the 7 previous days, with at least `JANUS_SPIKE_MIN_REQUESTS`. The same one is not repeated for 1 hour. In the first 7 days the average is low, so mostly the minimum applies.
+
+### Policies
+
+Put your rules in `/opt/janus/configs/policies.json`, in the format of [configs/policies.json](configs/policies.json), and restart Janus. Without the file, Janus uses its built-in rules.
+
+### Dynamic home IP
+
+If your public IP changes and leaves you out of the admin allowlist, set `JANUS_AUTO_WHITELIST_OWN_IP=true`. At each start Janus asks an external service (`api.ipify.org`, or `ifconfig.me` / `icanhazip.com`) for its public IP, and adds it to the admin allowlist and to the trusted IPs. Restarting the container is then enough to get back in.
+
+It only makes sense when you open the dashboard from the same network where Janus runs. Old IPs are never removed; do it in the Shield tab.
 
 ---
 
-## Docker Network
+## Configuration
 
-Janus joins two existing external networks — it never creates them:
+Everything is set with environment variables. The defaults are those of Janus itself; [docker-compose.yml](docker-compose.yml) and [.env.example](.env.example) change some of them. An empty value means the default.
 
-```yaml
-networks:
-  proxy-network:
-    external: true   # shared with Traefik
-  ai-network:
-    external: true   # shared with vLLM container
+### Core
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TRAEFIK_API_URL` | `http://traefik:8080` | Traefik API address |
+| `JANUS_PORT` | `9090` | Port Janus listens on |
+| `JANUS_BIND` | `0.0.0.0` | Host address the port is published on (compose only). Prefer `127.0.0.1` |
+| `JANUS_ALERT_THRESHOLD` | `0.10` | Error rate that raises an alert (0.10 = 10 %) |
+| `JANUS_POLICIES_PATH` | `/configs/policies.json` | Policies file |
+
+### Login
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `JANUS_ADMIN_PASSWORD_HASH` | *(empty)* | Password hash, from `janus hash-password`. Empty = **dashboard open to anyone** |
+| `JANUS_TOTP_SECRET` | *(empty)* | Second step, from `janus totp-setup`. Empty = password only |
+| `JANUS_API_TOKEN` | *(empty)* | Token for scripts |
+
+### Blocks and sites
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `JANUS_SHIELD_PATH` | `/rules/janus-middleware.yaml` | File with the blocks. The site rules go to `janus-sites.yaml` in the same directory |
+| `JANUS_BLOCK_ENTRYPOINTS` | `websecure` | HTTPS entrypoints where Traefik refuses the blocked IPs, separated by commas. `off` leaves it to `janus-gate` |
+| `JANUS_BLOCK_BASE_MIN` | `30` | Minutes of the first automatic block |
+| `JANUS_BLOCK_STEP_MIN` | `30` | Minutes added for each repeat within 24 hours |
+| `JANUS_BLOCK_MAX_MIN` | `1440` | Longest automatic block, in minutes |
+| `JANUS_INTERNAL_URL` | `http://janus:9090` | Address Traefik uses to reach Janus, only for `janus-gate` |
+| `JANUS_AUTO_WHITELIST_OWN_IP` | `false` | See [Dynamic home IP](#dynamic-home-ip) |
+
+### Access log and data
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TRAEFIK_LOG_DIR` | `/var/log/traefik` | Host directory of the Traefik log (compose only) |
+| `JANUS_ACCESS_LOG_PATH` | `/logs/access.log` | Log path inside the container. The compose file uses `/traefik-logs/access.log` |
+| `JANUS_DB_PATH` | `/app/data/janus.db` | SQLite database |
+| `JANUS_ACCESS_RETENTION_DAYS` | `90` | Days of access history to keep |
+| `JANUS_SHIELD_STATE_PATH` | `/app/data/shield_state.json` | Blocked IPs, kept across restarts |
+| `JANUS_WHITELIST_PATH` | `/app/data/whitelist.json` | Trusted IPs |
+| `JANUS_GEOIP_DB_PATH` | `/app/data/GeoLite2-City.mmdb` | Cities and countries |
+| `JANUS_GEOIP_ASN_DB_PATH` | `/app/data/GeoLite2-ASN.mmdb` | Operators |
+
+### AI
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VLLM_API_URL` | *(empty)* | Server address. Empty = no AI |
+| `VLLM_MODEL` | `qwen2.5-7b-instruct` | Model name |
+| `VLLM_API_KEY` | *(empty)* | Key, if the server asks for one |
+| `JANUS_ENV` | `production` | Environment name told to the AI |
+| `JANUS_KNOWN_MIDDLEWARES` | *(empty)* | Middlewares the AI should consider trusted, separated by commas |
+| `JANUS_AUDITORIA_INTERVAL` | `480` | Seconds between audits |
+| `JANUS_BANREVIEW_INTERVAL` | `1800` | Seconds between reviews of the blocks |
+| `JANUS_THREAT_INTERVAL` | `0` | Seconds between analyses of the active IPs. `0` = only by hand |
+| `JANUS_AUTO_BLOCK_MIN` | `10` | Severity (1–10) from which the audit blocks an IP |
+| `JANUS_INTEL_AUTOBLOCK` | `false` | Also block the IPs the analysis calls HOSTILE |
+| `JANUS_INTEL_AUTOBLOCK_MIN_HITS` | `20` | Fewest requests before an IP can be blocked automatically |
+| `JANUS_INTEL_AUTOBLOCK_MIN_ERROR_RATE` | `0.8` | Lowest error rate before an IP can be blocked automatically |
+| `JANUS_INTEL_AUTOBLOCK_MAX_PER_RUN` | `3` | Most blocks in each analysis |
+| `JANUS_INTEL_AUTOBLOCK_ASN_ALLOWLIST` | *(empty)* | More operators (ASN numbers) the analysis never blocks, besides Cloudflare, Google and other large networks |
+| `JANUS_AI_TRACE_PATH` | `/logs/ai_audit_trace.json` | Log of the AI audits |
+
+### Alerts
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | *(empty)* | Bot token. Empty = no Telegram |
+| `TELEGRAM_CHAT_ID` | *(empty)* | Chat that receives the messages |
+| `TELEGRAM_SEVERITY_THRESHOLD` | `8` | Severity (1–10) from which a threat is sent |
+| `TELEGRAM_API_URL` | `https://api.telegram.org` | Bot API server, to use a proxy |
+| `JANUS_DAILY_DIGEST_AT` | *(empty)* | UTC time (`HH:MM`) of the summary of the previous day. Empty = none |
+| `JANUS_SPIKE_ALERTS` | `true` | Traffic spike alerts |
+| `JANUS_SPIKE_FACTOR` | `5` | Times the usual traffic that count as a spike |
+| `JANUS_SPIKE_MIN_REQUESTS` | `200` | Fewest requests in the hour for a spike |
+
+---
+
+## API
+
+Send `Authorization: Bearer <JANUS_API_TOKEN>`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/status` | Full security audit |
+| `GET` | `/api/v1/history` | Past audits |
+| `GET` | `/api/v1/trend?days=30` | Score over time |
+| `GET` | `/api/v1/ai-insights` | Latest AI audit |
+| `GET` | `/api/v1/ai/consult` | Executive summary written by the AI |
+| `GET` | `/api/v1/shield` | Blocked IPs and their activity |
+| `POST` | `/api/v1/shield/block` | Block: `{"ip":"203.0.113.5"}` |
+| `POST` | `/api/v1/shield/unblock` | Unblock: `{"ip":"203.0.113.5"}` |
+| `GET` `POST` `DELETE` | `/api/v1/shield/admin-whitelist` | Admin allowlist; to change it, `{"ip":"203.0.113.5"}` |
+| `GET` `POST` `DELETE` | `/api/v1/intel/whitelist` | Trusted IPs; to change them, `{"ip":"203.0.113.5"}` |
+| `GET` | `/api/v1/site?router=app@docker` | Options of a site, and whether Traefik is applying them |
+| `PUT` | `/api/v1/site` | Replace them (see below) |
+| `GET` | `/api/v1/access` | IPs seen. Parameters: `days`, `country`, `verdict`, `sort`, `order`, `page`, `page_size` |
+| `GET` | `/api/v1/access/map?days=7` | Countries and cities of the malicious IPs |
+| `GET` | `/api/v1/access/alerts` | Recent traffic spikes |
+| `GET` | `/api/v1/access/ip/{ip}?days=90` | History of an IP |
+| `GET` | `/api/v1/intel` | Latest analysis of the active IPs |
+| `POST` | `/api/v1/intel/analyze` | Start an analysis |
+| `GET` | `/api/v1/intel/ip-activity?ip=203.0.113.5` | Recent errors of an IP |
+| `GET` | `/api/v1/intel/report` | Report in Markdown |
+
+`days` is 1, 7, 30 or 90 in the access calls. The options of a site:
+
+```json
+{"router": "app@docker", "login": "app", "rate_limit": "relaxed", "allowed_ips": []}
 ```
 
----
-
-## Versioning
-
-Janus follows [Semantic Versioning](https://semver.org/). The current version is tracked in [VERSION](VERSION) and full release history in [CHANGELOG.md](CHANGELOG.md).
+`login` is `app`, `traefik`, `public` or empty; `rate_limit` is `normal`, `relaxed` or empty.
 
 ---
 
-## Philosophy
+## Development
 
-Janus (the two-faced Roman god) looks in two directions simultaneously:
+```bash
+go test -race ./...
+```
 
-- **Inward** — reads Traefik's internal state and access logs
-- **Outward** — presents clear, actionable intelligence for both DevOps and Developers
+```text
+cmd/janus/            Configuration and start-up
+domain/               Rules and types, with no dependencies
+internal/
+├── app/              Use cases and background workers
+├── infrastructure/   Traefik, blocks, logs, GeoIP, SQLite, AI, Telegram
+├── pulse/            Error rate per service
+├── security/         Security score
+└── web/              API, login and dashboard (embedded in the binary)
+```
 
-It does not replace Traefik's dashboard, Prometheus, or Grafana. It is the **fast, zero-configuration security bridge** for teams who need situational awareness and active defense without standing up a full observability stack.
+Janus follows [Semantic Versioning](https://semver.org/). See the [changelog](CHANGELOG.md) for what changed in each version.
+
+---
+
+## About the name
+
+Janus is the Roman god of doorways, with one face looking in and the other looking out. This project does not replace the Traefik dashboard, Prometheus or Grafana: it is for whoever wants to know what is exposed, and defend it, without setting up a full monitoring stack.
 
 ---
 
@@ -379,7 +401,7 @@ It does not replace Traefik's dashboard, Prometheus, or Grafana. It is the **fas
 
 Ricardo Grangeia — Software Engineer — Portugal
 
-[![Website](https://img.shields.io/badge/Website-ricardo.grangeia.pt-blue)](https://ricardo.grangeia.dias)
+[![Website](https://img.shields.io/badge/Website-ricardo.grangeia.pt-blue)](https://ricardo.grangeia.pt)
 [![Email](https://img.shields.io/badge/Email-Contact%20Me-red)](mailto:ricardo@grangeia.pt)
 
 ---

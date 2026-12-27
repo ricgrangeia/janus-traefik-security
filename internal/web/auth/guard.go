@@ -22,6 +22,8 @@ const (
 	maxVerifications = 2                // each password check takes 64 MB
 	verifyWait       = 10 * time.Second // longest wait for a free check
 	maxTrackedLogins = 1000             // above this, finished windows are removed
+
+	codeAttempts = "code" // attempts key shared by every address that knows the password
 )
 
 // Guard enforces authentication on protected routes.
@@ -33,6 +35,8 @@ type Guard struct {
 	trustedProxy func(ip string) bool // nil = X-Forwarded-For is never trusted
 	verify       func(password, hash string) bool
 	verifySlots  chan struct{} // limits simultaneous password checks
+	totp         *totpVerifier // nil = no second step
+	totpInvalid  bool          // a second step was asked for with an unusable secret
 }
 
 // NewGuard constructs a Guard. If passwordHash is empty, authentication is DISABLED
@@ -53,6 +57,14 @@ func NewGuard(passwordHash, apiToken string) *Guard {
 func (g *Guard) WithTrustedProxy(fn func(ip string) bool) *Guard {
 	g.trustedProxy = fn
 	return g
+}
+
+// RequireTOTP makes the login ask also for the code of an authenticator app.
+// With an invalid secret every login is refused, rather than going on without the code.
+func (g *Guard) RequireTOTP(secret string) error {
+	v, err := newTOTPVerifier(secret)
+	g.totp, g.totpInvalid = v, err != nil
+	return err
 }
 
 // Enabled reports whether authentication is active.
@@ -91,7 +103,7 @@ func (g *Guard) isAuthenticated(r *http.Request) bool {
 }
 
 // HandleLogin validates the submitted password and issues a session cookie.
-// POST body: {"password":"..."}
+// POST body: {"password":"...","code":"123456"}; code is only read with a second step.
 func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := g.clientIP(r)
 	if !g.attempts.allow(ip) {
@@ -101,6 +113,7 @@ func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 	var body struct {
 		Password string `json:"password"`
+		Code     string `json:"code"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxLoginBody)).Decode(&body); err != nil || body.Password == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "password required"})
@@ -110,6 +123,12 @@ func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	if !g.Enabled() {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 			"error": "authentication is not configured on this instance",
+		})
+		return
+	}
+	if g.totpInvalid {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "JANUS_TOTP_SECRET is not valid — see the Janus log",
 		})
 		return
 	}
@@ -131,8 +150,22 @@ func (g *Guard) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !g.verify(body.Password, g.passwordHash) {
 		slog.Warn("login failed", "ip", ip)
-		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
+		writeInvalidCredentials(w)
 		return
+	}
+	if g.totp != nil {
+		// Whoever gets here knows the password, so changing address gives no new attempts.
+		if !g.attempts.take(codeAttempts) {
+			slog.Warn("login refused: too many wrong codes", "ip", ip)
+			writeTooManyAttempts(w)
+			return
+		}
+		if !g.totp.verify(body.Code) {
+			slog.Warn("login failed: right password, wrong code", "ip", ip)
+			writeInvalidCredentials(w)
+			return
+		}
+		g.attempts.reset(codeAttempts)
 	}
 
 	g.attempts.reset(ip)
@@ -176,6 +209,7 @@ func (g *Guard) HandleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enabled":       g.Enabled(),
 		"authenticated": !g.Enabled() || g.isAuthenticated(r),
+		"totp":          g.totp != nil,
 	})
 }
 
@@ -186,6 +220,10 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeInvalidCredentials(w http.ResponseWriter) {
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 }
 
 func writeTooManyAttempts(w http.ResponseWriter) {

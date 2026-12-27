@@ -6,6 +6,7 @@ require (
 	github.com/oschwald/geoip2-golang v1.13.0
 	golang.org/x/crypto v0.50.0
 	modernc.org/sqlite v1.33.1
+	rsc.io/qr v0.2.0
 )
 
 require (

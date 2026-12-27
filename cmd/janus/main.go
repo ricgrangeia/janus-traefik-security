@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"log/slog"
@@ -35,6 +36,7 @@ import (
 	janusWeb "github.com/janus-project/janus/internal/web"
 	"github.com/janus-project/janus/internal/web/api"
 	"github.com/janus-project/janus/internal/web/auth"
+	"rsc.io/qr"
 )
 
 // config holds all runtime configuration sourced from environment variables.
@@ -73,6 +75,7 @@ type config struct {
 	GeoIPASNPath        string
 	WhitelistPath       string
 	AdminPasswordHash   string
+	TOTPSecret          string
 	APIToken            string
 	AutoWhitelistOwnIP  bool
 
@@ -115,6 +118,10 @@ var defaultASNAllowlist = []uint{
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "hash-password" {
 		runHashPassword()
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "totp-setup" {
+		runTOTPSetup()
 		return
 	}
 	cfg := loadConfig()
@@ -376,10 +383,15 @@ func main() {
 	// ── Auth guard (dashboard login) ────────────────────────────────────
 	guard := auth.NewGuard(cfg.AdminPasswordHash, cfg.APIToken).
 		WithTrustedProxy(netinfo.HostMatcher(cfg.TraefikURL, 2*time.Second))
+	if cfg.TOTPSecret != "" {
+		if err := guard.RequireTOTP(cfg.TOTPSecret); err != nil {
+			slog.Error("JANUS_TOTP_SECRET is not valid, dashboard logins are refused until it is fixed", "err", err)
+		}
+	}
 	if !guard.Enabled() {
 		slog.Warn("dashboard authentication is DISABLED — set JANUS_ADMIN_PASSWORD_HASH to protect the UI before exposing it to the internet")
 	} else {
-		slog.Info("dashboard authentication enabled", "api_token_set", cfg.APIToken != "")
+		slog.Info("dashboard authentication enabled", "api_token_set", cfg.APIToken != "", "totp", cfg.TOTPSecret != "")
 	}
 
 	srvAPI := &api.Server{
@@ -538,6 +550,7 @@ func loadConfig() config {
 		GeoIPASNPath:           getEnv("JANUS_GEOIP_ASN_DB_PATH", "/app/data/GeoLite2-ASN.mmdb"),
 		WhitelistPath:          getEnv("JANUS_WHITELIST_PATH", "/app/data/whitelist.json"),
 		AdminPasswordHash:      getEnv("JANUS_ADMIN_PASSWORD_HASH", ""),
+		TOTPSecret:             strings.TrimSpace(getEnv("JANUS_TOTP_SECRET", "")),
 		APIToken:               getEnv("JANUS_API_TOKEN", ""),
 		AutoWhitelistOwnIP:     getEnvBool("JANUS_AUTO_WHITELIST_OWN_IP", false),
 		IntelAutoBlockMinErr:   0.8, // bumped from 0.5 — the LLM's real attackers showed >0.9 error rates
@@ -757,4 +770,34 @@ func runHashPassword() {
 	}
 	fmt.Println(hash)
 	fmt.Fprintln(os.Stderr, "\nExport this as JANUS_ADMIN_PASSWORD_HASH (single quotes to preserve $ signs).")
+}
+
+// runTOTPSetup prints a new secret for the second login step, with its QR code.
+// It changes nothing: the step starts when the secret is in JANUS_TOTP_SECRET.
+func runTOTPSetup() {
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		log.Fatalf("totp secret: %v", err)
+	}
+	code, err := qr.Encode(auth.TOTPURL(secret), qr.L)
+	if err != nil {
+		log.Fatalf("qr code: %v", err)
+	}
+	fmt.Fprintln(os.Stderr, "Scan this with the authenticator app, or type the key below into it:")
+	printQR(os.Stderr, code)
+	fmt.Fprintln(os.Stderr, "Then put this line in .env and recreate the container:")
+	fmt.Println("JANUS_TOTP_SECRET=" + secret)
+}
+
+// printQR draws code with two rows per line of text, black on white in any terminal theme.
+func printQR(w io.Writer, code *qr.Code) {
+	const margin = 4 // blank modules the QR standard asks for on each side
+	blocks := map[[2]bool]string{{false, false}: " ", {true, false}: "▀", {false, true}: "▄", {true, true}: "█"}
+	for y := -margin; y < code.Size+margin; y += 2 {
+		var line strings.Builder
+		for x := -margin; x < code.Size+margin; x++ {
+			line.WriteString(blocks[[2]bool{code.Black(x, y), code.Black(x, y+1)}])
+		}
+		fmt.Fprintf(w, "\x1b[30;107m%s\x1b[0m\n", line.String())
+	}
 }

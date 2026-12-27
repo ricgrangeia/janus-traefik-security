@@ -6,6 +6,22 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.4.0] — 2026-12-27
+
+### Added
+
+- Optional second login step with the code of an authenticator app, such as Bitwarden Authenticator: `janus totp-setup` gives the QR code and `JANUS_TOTP_SECRET` turns it on
+
+### Changed
+
+- README rewritten, with the Traefik setup Janus needs and every setting, and a new infographic
+
+### Fixed
+
+- `VERSION` was empty in 1.3.0
+
+---
+
 ## [1.3.0] — 2026-12-26
 
 ### Added
