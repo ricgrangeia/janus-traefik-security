@@ -19,18 +19,26 @@ type AccessPage struct {
 type AccessRow struct {
 	domain.IPAccessSummary
 	Blocked bool // currently blocked in the Shield
+	AIBots  []domain.AIBotClaim
 }
 
 // AccessQueryService lists the IPs seen in a period with their Shield state.
 type AccessQueryService struct {
 	reader    domain.IPAccessReader
 	isBlocked func(ip string) bool // nil = never
+	bots      *AIBotService        // nil = not shown
 	now       func() time.Time
 }
 
 // NewAccessQueryService returns a service reading from reader. isBlocked may be nil.
 func NewAccessQueryService(reader domain.IPAccessReader, isBlocked func(string) bool) *AccessQueryService {
 	return &AccessQueryService{reader: reader, isBlocked: orNever(isBlocked), now: time.Now}
+}
+
+// WithAIBots also tells which AI bots each IP claims to be.
+func (s *AccessQueryService) WithAIBots(bots *AIBotService) *AccessQueryService {
+	s.bots = bots
+	return s
 }
 
 // List fills q.From/q.To from period (ending today, UTC) and returns the page plus the period's countries.
@@ -58,8 +66,18 @@ func (s *AccessQueryService) List(period domain.AccessPeriod, q domain.AccessQue
 	if page.Countries == nil {
 		page.Countries = []domain.CountryAccess{}
 	}
+	var claims map[string][]domain.AIBotClaim
+	if s.bots != nil {
+		ips := make([]string, len(items))
+		for i, it := range items {
+			ips[i] = it.IP
+		}
+		if claims, err = s.bots.Claims(q.From, q.To, ips); err != nil {
+			return AccessPage{}, err
+		}
+	}
 	for i, it := range items {
-		page.Items[i] = AccessRow{IPAccessSummary: it, Blocked: s.isBlocked(it.IP)}
+		page.Items[i] = AccessRow{IPAccessSummary: it, Blocked: s.isBlocked(it.IP), AIBots: claims[it.IP]}
 	}
 	return page, nil
 }

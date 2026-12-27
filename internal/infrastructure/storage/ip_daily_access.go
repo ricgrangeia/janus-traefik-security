@@ -183,6 +183,7 @@ func (r *SQLiteRepository) PurgeBefore(day time.Time) (int64, error) {
 		`DELETE FROM ip_daily_routers WHERE day < ?`,
 		`DELETE FROM ip_daily_details WHERE day < ?`,
 		`DELETE FROM shield_events WHERE at < ?`,
+		`DELETE FROM ai_bot_visits WHERE day < ?`,
 	} {
 		if _, err := tx.Exec(q, cutoff); err != nil {
 			return 0, err

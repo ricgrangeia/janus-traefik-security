@@ -40,8 +40,9 @@ type Server struct {
 	AccessMap       *app.AccessMapService
 	IPHistory       *app.IPHistoryService
 	SpikeAlerts     *app.SpikeAlertService
-	Sites           *app.SiteService // nil without SQLite
-	Traps           *app.TrapService // nil without SQLite
+	AIBots          *app.AIBotService // nil without SQLite
+	Sites           *app.SiteService  // nil without SQLite
+	Traps           *app.TrapService  // nil without SQLite
 	LogTailer       *janusLogs.AccessLogTailer
 	TrafficAnalyzer *janusLogs.TrafficAnalyzer
 	HistoryRepo     storage.Store
@@ -93,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 
 	protected.HandleFunc("/api/v1/site", s.handleSite)
 	protected.HandleFunc("GET /api/v1/trap", s.handleTrap)
+	protected.HandleFunc("GET /api/v1/access/ai-bots", s.handleAIBots)
 
 	protected.HandleFunc("/api/v1/ai/consult", s.handleConsult)
 	protected.HandleFunc("/api/v1/ai-insights", s.handleAIInsights)

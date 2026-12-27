@@ -45,7 +45,7 @@ func invalidParam(name string) error {
 }
 
 // parseAccessParams reads the access list query string. Omitted values take
-// their defaults; country and verdict empty mean "all".
+// their defaults; country, verdict and ai_bot empty mean "all".
 func parseAccessParams(v url.Values) (domain.AccessPeriod, domain.AccessQuery, error) {
 	q := domain.AccessQuery{
 		Sort:     domain.AccessSortRequests,
@@ -67,6 +67,11 @@ func parseAccessParams(v url.Values) (domain.AccessPeriod, domain.AccessQuery, e
 		// Without the ok check an unknown value would silently become UNKNOWN.
 		if q.Verdict, ok = domain.ParseVerdict(s); !ok {
 			return 0, q, invalidParam("verdict")
+		}
+	}
+	if s := v.Get("ai_bot"); s != "" {
+		if q.AIBot, ok = domain.ParseAIBotFilter(s); !ok {
+			return 0, q, invalidParam("ai_bot")
 		}
 	}
 	if s := v.Get("sort"); s != "" {

@@ -104,8 +104,9 @@ const (
 // AccessQuery selects, filters, sorts and pages the per-IP access list. From and To are UTC days, inclusive.
 type AccessQuery struct {
 	From, To time.Time
-	Country  string  // "" = all
-	Verdict  Verdict // "" = all
+	Country  string      // "" = all
+	Verdict  Verdict     // "" = all
+	AIBot    AIBotFilter // "" = all
 	Sort     AccessSortField
 	Order    SortOrder
 	Page     int // 1-based

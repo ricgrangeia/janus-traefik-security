@@ -89,13 +89,13 @@ func TestAccessDefaults(t *testing.T) {
 
 func TestAccessPassesParameters(t *testing.T) {
 	reader := &fakeAccessReader{}
-	target := "/api/v1/access?days=30&country=pt&verdict=hostile&sort=last_seen&order=asc&page=2&page_size=10"
+	target := "/api/v1/access?days=30&country=pt&verdict=hostile&sort=last_seen&order=asc&page=2&page_size=10&ai_bot=training"
 	if rec := doAccess(t, newAccessTestServer(reader), http.MethodGet, target); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
 	q := reader.last
 	wantFrom := domain.DayOf(time.Now()).AddDate(0, 0, -29)
-	if q.Country != "PT" || q.Verdict != domain.VerdictHostile || q.Sort != domain.AccessSortLastSeen ||
+	if q.Country != "PT" || q.AIBot != "training" || q.Verdict != domain.VerdictHostile || q.Sort != domain.AccessSortLastSeen ||
 		q.Order != domain.SortAsc || q.Page != 2 || q.PageSize != 10 || !q.From.Equal(wantFrom) {
 		t.Errorf("query = %+v", q)
 	}
@@ -104,7 +104,7 @@ func TestAccessPassesParameters(t *testing.T) {
 func TestAccessRejectsInvalidParameters(t *testing.T) {
 	for _, query := range []string{
 		"days=2", "days=x", "country=PRT", "verdict=bad", "sort=password", "sort=requests%3BDROP",
-		"order=up", "page=0", "page=-1", "page_size=0", "page_size=201",
+		"order=up", "page=0", "page=-1", "page_size=0", "page_size=201", "ai_bot=GPTBot",
 	} {
 		rec := doAccess(t, newAccessTestServer(&fakeAccessReader{}), http.MethodGet, "/api/v1/access?"+query)
 		if rec.Code != http.StatusBadRequest {

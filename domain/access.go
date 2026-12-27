@@ -55,6 +55,8 @@ type IPDayTraffic struct {
 	LastSeen   time.Time
 	// ScanProbe is true when at least one request of this batch asked for a scan path.
 	ScanProbe bool
+	// AIBots counts the requests whose user agent claims to be an AI bot.
+	AIBots map[AIBotHit]int
 	// RequestsByHour counts requests per UTC hour start.
 	RequestsByHour map[time.Time]int
 }
@@ -92,6 +94,14 @@ func (t *IPDayTraffic) Add(status int, router, path, ua string, ts time.Time) {
 	if ts.After(t.LastSeen) {
 		t.LastSeen = ts
 	}
+}
+
+// AddAIBot counts one request, already passed to Add, whose user agent claims to be bot.
+func (t *IPDayTraffic) AddAIBot(bot, router string) {
+	if t.AIBots == nil {
+		t.AIBots = make(map[AIBotHit]int)
+	}
+	t.AIBots[AIBotHit{Bot: bot, Router: router}]++
 }
 
 // addCapped counts key in m, creating m if needed; a new key is only added while m has fewer than limit keys.

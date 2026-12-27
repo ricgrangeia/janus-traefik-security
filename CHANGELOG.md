@@ -6,6 +6,14 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.0] — 2026-12-27
+
+### Added
+
+- The Access tab shows and filters the AI bots that say who they are, with their purpose (training, search or a request of a user), the routes they visit and how many requests they make. When the company publishes the addresses of its bot, Janus checks whether the visitor is genuine
+
+---
+
 ## [1.6.0] — 2026-12-27
 
 ### Added

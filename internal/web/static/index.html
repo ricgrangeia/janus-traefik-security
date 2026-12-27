@@ -378,6 +378,8 @@
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
         <select id="access-verdict" onchange="setAccessFilter('verdict', this.value)"
           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
+        <select id="access-ai-bot" onchange="setAccessFilter('ai_bot', this.value)"
+          class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"></select>
       </div>
     </div>
     <div id="access-alerts" class="hidden mb-4 space-y-1"></div>
@@ -390,6 +392,12 @@
       <p class="text-gray-600 text-sm px-4 py-3">Loading…</p>
     </div>
     <div id="access-pager" class="flex items-center justify-between mt-3 text-xs text-gray-500"></div>
+  </section>
+
+  <section>
+    <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-widest">Declared AI bots</h2>
+    <p class="text-xs text-gray-600 mt-1 mb-3">Bots that say who they are, in the period chosen above. Anyone can use their name: when the company publishes its addresses, Janus checks them. An agent that hides does not appear here.</p>
+    <div id="ai-bot-list" class="rounded-lg border border-gray-800 overflow-x-auto"></div>
   </section>
 
   <section>
@@ -1436,7 +1444,9 @@ const ACCESS_COLUMNS = [
 ];
 const SORT_ORDERS = ['asc', 'desc'];
 const COUNTRY_CODE_RE = /^[A-Za-z]{2}$/;
-const ACCESS_DEFAULTS = { days: 1, country: '', verdict: '', sort: 'requests', order: 'desc', page: 1 };
+const AI_BOT_KINDS = { training: 'Training', search: 'Search', user: 'User request' };
+const AI_BOT_FILTERS = { any: 'Declared AI bots', training: 'AI bots: training', search: 'AI bots: search', user: 'AI bots: user requests' };
+const ACCESS_DEFAULTS = { days: 1, country: '', verdict: '', ai_bot: '', sort: 'requests', order: 'desc', page: 1 };
 let accessState = { ...ACCESS_DEFAULTS };
 let accessRequestId = 0; // only the latest /api/v1/access response is rendered
 const IP_SHEET_DAYS = 90;
@@ -1449,6 +1459,8 @@ function initAccessFilters() {
     .map(p => `<option value="${p.days}">${esc(p.label)}</option>`).join('');
   document.getElementById('access-verdict').innerHTML = '<option value="">All verdicts</option>' + VERDICTS
     .map(v => `<option value="${v}">${v}</option>`).join('');
+  document.getElementById('access-ai-bot').innerHTML = '<option value="">All visitors</option>' + Object.entries(AI_BOT_FILTERS)
+    .map(([k, label]) => `<option value="${k}">${label}</option>`).join('');
   // A click on a row opens its sheet; the row's own buttons keep their action.
   document.getElementById('access-table').addEventListener('click', e => {
     if (e.target.closest('button')) return;
@@ -1470,6 +1482,7 @@ function readAccessHash() {
   const country = p.get('country') || '';
   if (COUNTRY_CODE_RE.test(country)) next.country = country.toUpperCase();
   if (VERDICTS.includes(p.get('verdict'))) next.verdict = p.get('verdict');
+  if (Object.hasOwn(AI_BOT_FILTERS, p.get('ai_bot') || '')) next.ai_bot = p.get('ai_bot');
   if (ACCESS_COLUMNS.some(c => c.field === p.get('sort'))) next.sort = p.get('sort');
   if (SORT_ORDERS.includes(p.get('order'))) next.order = p.get('order');
   const page = Number(p.get('page'));
@@ -1497,12 +1510,14 @@ function openAccessFromHash() {
 async function loadAccess() {
   loadAccessAlerts();
   loadAccessMap();
+  loadAIBots();
   loadTrap();
   writeAccessHash();
   const params = new URLSearchParams(accessState);
   params.set('page_size', ACCESS_PAGE_SIZE);
   document.getElementById('access-days').value = accessState.days;
   document.getElementById('access-verdict').value = accessState.verdict;
+  document.getElementById('access-ai-bot').value = accessState.ai_bot;
 
   const tableEl = document.getElementById('access-table');
   const requestId = ++accessRequestId;
@@ -1569,7 +1584,7 @@ function accessRow(it) {
       </button>`;
   return `
     <tr data-ip="${esc(it.ip)}" class="border-b border-gray-800/50 hover:bg-gray-800/30 cursor-pointer">
-      <td class="px-4 py-2 font-mono text-white">${esc(it.ip)}</td>
+      <td class="px-4 py-2 font-mono text-white">${esc(it.ip)}${it.ai_bots.map(aiBotTag).join('')}</td>
       <td class="px-4 py-2 text-gray-400 truncate max-w-[14rem]" title="${esc(it.asn_org)}">${esc(it.asn_org || '--')}${it.asn ? ` <span class="text-gray-600">AS${it.asn}</span>` : ''}</td>
       <td class="px-4 py-2 text-gray-300">${esc(it.country_name || it.country_code || '--')}</td>
       <td class="px-4 py-2 text-gray-400">${esc(it.city)}</td>
@@ -1581,6 +1596,20 @@ function accessRow(it) {
       <td class="px-4 py-2 text-right text-gray-500">${fmtDate(it.last_seen)}</td>
       <td class="px-4 py-2 text-right">${action}</td>
     </tr>`;
+}
+
+// aiBotCheck describes what the address says about the claim of a bot.
+function aiBotCheck(check) {
+  return {
+    confirmed: { mark: '✓', color: 'text-emerald-400', text: 'The address is on the list of the company.' },
+    not_listed: { mark: '✗', color: 'text-red-400', text: 'The address is not on the list of the company: probably false.' },
+  }[check] || { mark: '?', color: 'text-gray-500', text: 'The address could not be checked.' };
+}
+
+function aiBotTag(b) {
+  const c = aiBotCheck(b.check);
+  return `<span class="block mt-0.5 font-sans text-[10px] text-sky-400" title="Declared in the user agent. ${esc(c.text)}">🤖 ${esc(b.name)}
+    <span class="text-gray-600">${esc(AI_BOT_KINDS[b.kind] || '')}</span> <span class="${c.color}">${c.mark}</span></span>`;
 }
 
 function accessPageCount(total, pageSize) {
@@ -1598,7 +1627,7 @@ function renderAccessPager(data) {
     </div>`;
 }
 
-// setAccessFilter changes one filter (days, country or verdict) and reloads from page 1.
+// setAccessFilter changes one filter and reloads from page 1.
 function setAccessFilter(key, value) {
   accessState[key] = key === 'days' ? Number(value) : value;
   accessState.page = 1;
@@ -1898,6 +1927,39 @@ async function loadAccessAlerts() {
       `(${SPIKE_BASELINE_DAYS}-day average ${esc(Number(a.baseline).toFixed(1))}) · ${esc(utcHHMM(a.at))}${earlier}</div>`;
   }).join('');
   el.classList.remove('hidden');
+}
+
+let aiBotRequestId = 0; // only the latest response is rendered
+
+async function loadAIBots() {
+  const el = document.getElementById('ai-bot-list');
+  const requestId = ++aiBotRequestId;
+  const message = text => { el.innerHTML = `<p class="text-gray-600 text-sm px-4 py-3">${esc(text)}</p>`; };
+  const res = await fetch('/api/v1/access/ai-bots?' + new URLSearchParams({ days: accessState.days })).catch(() => null);
+  const data = await res?.json().catch(() => null);
+  if (requestId !== aiBotRequestId) return;
+  if (!res?.ok || !data) return message(data?.error ?? 'Could not load the AI bots.');
+  if (!data.items.length) return message('No declared AI bots in this period.');
+  const checks = b => {
+    const parts = [['confirmed', b.confirmed, 'confirmed'], ['not_listed', b.not_listed, 'not on the list of the company'],
+      ['', b.requests - b.confirmed - b.not_listed, 'not checked']];
+    return parts.filter(p => p[1] > 0).map(([check, n, text]) => {
+      const c = aiBotCheck(check);
+      return `<span class="${c.color}" title="${esc(c.text)}">${c.mark} ${fmt(n)} ${text}</span>`;
+    }).join('<br>');
+  };
+  const sites = b => b.routers.map(r => `${esc(r.value || 'no route')} <span class="text-gray-600">${fmt(r.requests)}</span>`).join('<br>');
+  el.innerHTML = `<table class="w-full text-xs text-left">
+    <thead class="bg-gray-900 text-gray-500"><tr>${['Bot', 'Purpose', 'Requests', 'IPs', 'Address check', 'Routes', 'Last seen'].map(h => `<th class="px-3 py-2 font-semibold">${h}</th>`).join('')}</tr></thead>
+    <tbody>${data.items.map(b => `<tr class="border-t border-gray-800/50 text-gray-300 align-top">
+      <td class="px-3 py-2">${esc(b.name)} <span class="text-gray-600">${esc(b.company)}</span></td>
+      <td class="px-3 py-2">${esc(AI_BOT_KINDS[b.kind] || '')}</td>
+      <td class="px-3 py-2">${fmt(b.requests)}</td>
+      <td class="px-3 py-2">${fmt(b.ips)}</td>
+      <td class="px-3 py-2">${checks(b)}</td>
+      <td class="px-3 py-2 break-all">${sites(b)}</td>
+      <td class="px-3 py-2 text-gray-500 whitespace-nowrap">${fmtDate(b.last_seen)}</td>
+    </tr>`).join('')}</tbody></table>`;
 }
 
 async function loadTrap() {

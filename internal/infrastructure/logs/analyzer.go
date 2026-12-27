@@ -79,6 +79,7 @@ type parsedRequest struct {
 	path   string
 	router string
 	ua     string
+	aiBot  string // name of the AI bot it claims to be, if any
 	ts     time.Time
 
 	noService bool // answered by a middleware, never reached the application
@@ -403,10 +404,11 @@ func (a *TrafficAnalyzer) poll() {
 		}
 		ts := parseTime(e.StartUTC, e.Time)
 		router, _ := domain.OriginalRouter(e.RouterName)
+		bot, _ := domain.DetectAIBot(e.UserAgent) // before the clip, which can hide the name
 		updates = append(updates, parsedRequest{
 			ip: ip, status: e.DownstreamStatus,
 			method: clip(e.RequestMethod, maxMethodLen), path: clip(e.RequestPath, maxPathLen),
-			router: router, ua: clip(e.UserAgent, domain.MaxUserAgentLen),
+			router: router, ua: clip(e.UserAgent, domain.MaxUserAgentLen), aiBot: bot.Name,
 			ts: ts, noService: e.ServiceName == "",
 		})
 	})
@@ -466,6 +468,9 @@ func aggregateByIPDay(reqs []parsedRequest) []domain.IPDayTraffic {
 			out = append(out, domain.IPDayTraffic{Day: k.day, IP: r.ip})
 		}
 		out[i].Add(r.status, r.router, r.path, r.ua, r.ts)
+		if r.aiBot != "" {
+			out[i].AddAIBot(r.aiBot, r.router)
+		}
 	}
 	return out
 }

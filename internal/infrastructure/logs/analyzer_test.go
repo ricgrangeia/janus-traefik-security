@@ -209,3 +209,26 @@ func TestForgetRestartsStatistics(t *testing.T) {
 		t.Errorf("total = %d, want only the request made after the block ended", s.Total)
 	}
 }
+
+func TestAnalyzerFindsAIBotsPastTheStoredUserAgent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "access.log")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []domain.IPDayTraffic
+	a := NewTrafficAnalyzer(path, time.Minute).WithCycleListener(func(b []domain.IPDayTraffic) { got = b })
+	a.poll()
+	line, _ := json.Marshal(analyzerEntry{
+		ClientAddr: "1.2.3.4:5555", DownstreamStatus: 200, RouterName: "janus-site-web.docker@file",
+		StartUTC:  time.Now().UTC().Format(time.RFC3339Nano),
+		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36; compatible; OAI-SearchBot/1.4; +https://openai.com/searchbot",
+	})
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.poll()
+	want := domain.AIBotHit{Bot: "OAI-SearchBot", Router: "web@docker"}
+	if len(got) != 1 || got[0].AIBots[want] != 1 {
+		t.Errorf("batch = %+v, want one request of %+v", got, want)
+	}
+}

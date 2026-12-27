@@ -1,7 +1,7 @@
 # Janus — Traefik Security Bridge
 
 [![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.6.0-6366f1)
+![Version](https://img.shields.io/badge/version-1.7.0-6366f1)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -237,6 +237,15 @@ Write a path in "Trap for AI agents", such as `/backup/`, and Janus serves a fal
 - Visits to the trap do not count for the error rate or appear in the list of IPs, so they cannot hide an attack. Behind the Cloudflare proxy, Janus sees Cloudflare's address.
 - The trap has a port of its own (`JANUS_TRAP_PORT`), which has neither the login nor the API. Do not publish it. While Janus is down, only the trap stops answering.
 
+### Declared AI bots
+
+The Access tab shows which AI bots visit your sites, such as GPTBot or PerplexityBot, whether they collect pages for training, for searches or because a user asked, and the routes they use. A filter shows only their IPs.
+
+- **It is what the visitor says about itself.** Anyone can use the name of a bot, and an agent that hides does not appear.
+- **✓ or ✗:** when the company publishes the addresses of its bot, Janus checks them. ✗ means that the address is not on that list, so the name is probably false. "Not checked" means that there is no list, that it could not be read, or that the visitor is behind Cloudflare.
+- To check, Janus downloads the list from the site of the company, at most once a day and only after a visit from a bot with that name. It sends nothing about your sites or visitors.
+- Traefik must keep the user agent in the access log (`--accesslog.fields.headers.names.User-Agent=keep`).
+
 ### Removing Janus
 
 Stopping the container is not enough, because Traefik keeps the rules. Remove `janus-gate@file` and `janus-admin-whitelist@file` from wherever you use them, and then delete `janus-sites.yaml` and `janus-middleware.yaml` from the rules directory.
@@ -381,8 +390,9 @@ Send `Authorization: Bearer <JANUS_API_TOKEN>`.
 | `GET` | `/api/v1/site?router=app@docker` | Options of a site, and whether Traefik is applying them |
 | `PUT` | `/api/v1/site` | Replace them (see below) |
 | `GET` | `/api/v1/trap` | Visits to the traps in the last 30 days |
-| `GET` | `/api/v1/access` | IPs seen. Parameters: `days`, `country`, `verdict`, `sort`, `order`, `page`, `page_size` |
+| `GET` | `/api/v1/access` | IPs seen. Parameters: `days`, `country`, `verdict`, `ai_bot` (`any`, `training`, `search` or `user`), `sort`, `order`, `page`, `page_size` |
 | `GET` | `/api/v1/access/map?days=7` | Countries and cities of the malicious IPs |
+| `GET` | `/api/v1/access/ai-bots?days=7` | Declared AI bots, their purpose and the routes they use |
 | `GET` | `/api/v1/access/alerts` | Recent traffic spikes |
 | `GET` | `/api/v1/access/ip/{ip}?days=90` | History of an IP |
 | `GET` | `/api/v1/intel` | Latest analysis of the active IPs |

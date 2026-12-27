@@ -167,6 +167,7 @@ func ToAccessPageDTO(p app.AccessPage) AccessPageDTO {
 			VerdictSource: string(it.Classification.Source),
 			LastSeen:      it.LastSeen,
 			Blocked:       it.Blocked,
+			AIBots:        toAIBotClaimDTOs(it.AIBots),
 		})
 	}
 	return dto

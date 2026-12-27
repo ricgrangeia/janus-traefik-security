@@ -100,12 +100,24 @@ func (r *SQLiteRepository) ListAccess(q domain.AccessQuery) ([]domain.IPAccessSu
 	if !ok {
 		return nil, 0, fmt.Errorf("%w: order %q", domain.ErrInvalidAccessQuery, q.Order)
 	}
+	if _, ok := domain.ParseAIBotFilter(string(q.AIBot)); q.AIBot != "" && !ok {
+		return nil, 0, fmt.Errorf("%w: AI bot %q", domain.ErrInvalidAccessQuery, q.AIBot)
+	}
 	if err := validateAccessPaging(q); err != nil {
 		return nil, 0, err
 	}
 
 	filterArgs := append(periodArgs(q.From, q.To), q.Country, q.Country, string(q.Verdict), string(q.Verdict))
-	pageSQL := accessSummaryCTE + accessColumnsSQL + accessFilterSQL +
+	filterSQL := accessFilterSQL
+	if q.AIBot != "" {
+		names := q.AIBot.Names()
+		filterSQL += " AND ip IN (SELECT ip FROM ai_bot_visits WHERE day BETWEEN ? AND ? AND bot IN (" + placeholders(len(names)) + "))"
+		filterArgs = append(filterArgs, q.From.UTC().Format(dayLayout), q.To.UTC().Format(dayLayout))
+		for _, n := range names {
+			filterArgs = append(filterArgs, n)
+		}
+	}
+	pageSQL := accessSummaryCTE + accessColumnsSQL + filterSQL +
 		" ORDER BY " + col + " " + dir + ", ip ASC LIMIT ? OFFSET ?"
 	pageArgs := append(append([]any{}, filterArgs...), q.PageSize, (q.Page-1)*q.PageSize)
 
@@ -113,7 +125,7 @@ func (r *SQLiteRepository) ListAccess(q domain.AccessQuery) ([]domain.IPAccessSu
 	defer r.mu.Unlock()
 
 	var total int
-	if err := r.db.QueryRow(accessSummaryCTE+"SELECT COUNT(*) FROM summary"+accessFilterSQL, filterArgs...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(accessSummaryCTE+"SELECT COUNT(*) FROM summary"+filterSQL, filterArgs...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := r.db.Query(pageSQL, pageArgs...)

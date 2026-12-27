@@ -178,6 +178,8 @@ type AccessIPDTO struct {
 	VerdictSource string    `json:"verdict_source"`
 	LastSeen      time.Time `json:"last_seen"`
 	Blocked       bool      `json:"blocked"`
+
+	AIBots []AIBotClaimDTO `json:"ai_bots"` // bots it claims to be
 }
 
 type AccessCountryDTO struct {

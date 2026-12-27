@@ -25,6 +25,7 @@ import (
 
 	"github.com/janus-project/janus/domain"
 	"github.com/janus-project/janus/internal/app"
+	"github.com/janus-project/janus/internal/infrastructure/aibots"
 	"github.com/janus-project/janus/internal/infrastructure/firewall"
 	"github.com/janus-project/janus/internal/infrastructure/geoip"
 	"github.com/janus-project/janus/internal/infrastructure/llm"
@@ -295,10 +296,17 @@ func main() {
 
 	// ── Daily per-IP access summary (needs SQLite + access log) ─────────
 	var accessRecorder *app.AccessSummaryRecorder
+	var aiBots *app.AIBotService
+	if sqliteRepo != nil {
+		aiBots = app.NewAIBotService(sqliteRepo, aibots.NewRanges().Check)
+	}
 	if trafficAnalyzer != nil && sqliteRepo != nil {
 		accessRecorder = app.NewAccessSummaryRecorder(sqliteRepo, app.NewGeoLocator(geoReader, asnReader), cfg.AccessRetentionDays).
 			WithClassifierInputs(whitelist.Contains, shield.IsBlocked)
-		trafficAnalyzer.WithCycleListener(accessRecorder.Record)
+		trafficAnalyzer.WithCycleListener(func(batch []domain.IPDayTraffic) {
+			accessRecorder.Record(batch)
+			aiBots.Record(batch)
+		})
 		// Shield events are purged with the daily summary, so they are only stored when it runs.
 		shield.WithEventListener(app.NewShieldEventRecorder(sqliteRepo))
 	} else {
@@ -310,7 +318,7 @@ func main() {
 	var accessMap *app.AccessMapService
 	var ipHistory *app.IPHistoryService
 	if sqliteRepo != nil {
-		accessQuery = app.NewAccessQueryService(sqliteRepo, shield.IsBlocked)
+		accessQuery = app.NewAccessQueryService(sqliteRepo, shield.IsBlocked).WithAIBots(aiBots)
 		accessMap = app.NewAccessMapService(sqliteRepo)
 		ipHistory = app.NewIPHistoryService(sqliteRepo, sqliteRepo, shield.IsBlocked, whitelist.Contains)
 	}
@@ -433,6 +441,7 @@ func main() {
 		AccessMap:       accessMap,
 		IPHistory:       ipHistory,
 		SpikeAlerts:     spikeAlerts,
+		AIBots:          aiBots,
 		Sites:           sites,
 		Traps:           traps,
 		LogTailer:       logTailer,
@@ -476,6 +485,7 @@ func main() {
 	}
 	if accessRecorder != nil {
 		startWorker("access-summary-purge", accessRecorder.Run)
+		startWorker("ai-bots", aiBots.Run)
 	}
 	if reviewWorker != nil {
 		startWorker("ban-review", reviewWorker.Run)

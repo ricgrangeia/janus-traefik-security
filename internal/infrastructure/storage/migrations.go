@@ -161,6 +161,19 @@ var dbMigrations = []migration{
 			PRIMARY KEY (day, ip, host, path)
 		);
 	`},
+	// bot is the name of a domain.AIBot and ip_check a domain.AIBotCheck.
+	{11, `
+		CREATE TABLE IF NOT EXISTS ai_bot_visits (
+			day       TEXT    NOT NULL,
+			ip        TEXT    NOT NULL,
+			bot       TEXT    NOT NULL,
+			router    TEXT    NOT NULL DEFAULT '',
+			requests  INTEGER NOT NULL DEFAULT 0,
+			last_seen TEXT    NOT NULL,
+			ip_check  TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY (day, ip, bot, router)
+		);
+	`},
 }
 
 // migrateUp runs all pending migrations in order.
