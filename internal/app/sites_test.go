@@ -211,3 +211,25 @@ func TestSiteOptionsChangeTheScore(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestTrapGetsItsOwnRoute(t *testing.T) {
+	s, src, routers := newTestSites(t)
+	s.WithTrap("http://janus:9091")
+	mustSaveSite(t, s, "other@docker", domain.SiteOptions{TrapPath: "/backup/"})
+	got := routers()
+	trap := got["janus-trap-other.docker"]
+	if len(got) != 1 || trap.Rule != "(Host(`other.test`)) && (Path(`/backup`) || PathPrefix(`/backup/`))" ||
+		trap.Priority != 20 || trap.Service != "janus-trap" || !slices.Equal(trap.Middlewares, []string{"janus-limit-normal"}) || trap.TLS == nil {
+		t.Errorf("routers %+v", got)
+	}
+
+	// Traefik now has it: it is in force, and is not taken for a site.
+	src.raw = strings.Replace(allRouters, otherRouter, otherRouter+`,"janus-trap-other.docker@file":{"entryPoints":["websecure"],"service":"janus-trap","rule":"`+trap.Rule+`","priority":20,"status":"enabled"}`, 1)
+	state, err := s.Site("other@docker")
+	if err != nil || !state.TrapActive || state.Active || len(state.Routers) != 1 {
+		t.Errorf("state %+v, %v", state, err)
+	}
+	if _, err := s.Site("janus-trap-other.docker@file"); !errors.Is(err, ErrUnknownRouter) {
+		t.Errorf("the trap is shown as a site: %v", err)
+	}
+}

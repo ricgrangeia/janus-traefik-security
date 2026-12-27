@@ -153,7 +153,7 @@ func (w *BanReviewWorker) reviewOne(ip string) {
 	hits := w.tailer.HitsForIP(ip, since)
 
 	userContent := buildReviewContext(ip, hits, reviewWindowMins)
-	reply, _, err := w.client.Chat(llm.ReviewSystemPrompt, userContent)
+	reply, usage, err := w.client.Chat(llm.ReviewSystemPrompt, userContent)
 	if err != nil {
 		slog.Warn("ban review: LLM call failed", "ip", ip, "err", err)
 		return
@@ -166,8 +166,8 @@ func (w *BanReviewWorker) reviewOne(ip string) {
 	clean = strings.TrimSpace(clean)
 
 	var dto verdictDTO
-	if json.Unmarshal([]byte(clean), &dto) != nil {
-		slog.Warn("ban review: failed to parse verdict JSON", "ip", ip, "raw", reply)
+	if err := json.Unmarshal([]byte(clean), &dto); err != nil {
+		slog.Warn("ban review: failed to parse verdict JSON", "ip", ip, "err", llm.ExplainBadReply(err, reply, usage), "raw", reply)
 		return
 	}
 

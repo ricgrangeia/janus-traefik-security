@@ -132,6 +132,7 @@ type SiteOptionsDTO struct {
 	Login      string   `json:"login"`
 	RateLimit  string   `json:"rate_limit"`
 	AllowedIPs []string `json:"allowed_ips"`
+	TrapPath   string   `json:"trap_path"` // empty = no trap
 }
 
 // SiteDTO is the response of /api/v1/site.
@@ -142,6 +143,8 @@ type SiteDTO struct {
 	HasRules bool     `json:"has_rules"`
 	Active   bool     `json:"active"` // Traefik is enforcing the rules
 	Warning  string   `json:"warning,omitempty"`
+
+	TrapActive bool `json:"trap_active"` // Traefik is serving the trap
 
 	HasDomain bool     `json:"has_domain"`     // false: other routers may serve the same address
 	Rule      string   `json:"rule,omitempty"` // rule of the only router, when HasDomain is false

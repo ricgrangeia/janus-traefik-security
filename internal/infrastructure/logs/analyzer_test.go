@@ -63,7 +63,7 @@ func TestJanusRoutersInTheLog(t *testing.T) {
 	a := NewTrafficAnalyzer(path, time.Minute).WithBlockedCheck(func(string, time.Time) bool { return false })
 	a.poll()
 	line := `{"ClientAddr":"1.2.3.4:1","DownstreamStatus":%d,"RouterName":"%s","StartUTC":"` + time.Now().UTC().Format(time.RFC3339) + `"}` + "\n"
-	log := fmt.Sprintf(line, 403, "janus-block@file") + fmt.Sprintf(line, 200, "janus-site-app.docker@file")
+	log := fmt.Sprintf(line, 403, "janus-block@file") + fmt.Sprintf(line, 200, "janus-site-app.docker@file") + fmt.Sprintf(line, 200, "janus-trap-app.docker@file")
 	if err := os.WriteFile(path, []byte(log), 0o644); err != nil {
 		t.Fatal(err)
 	}

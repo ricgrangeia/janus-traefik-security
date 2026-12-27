@@ -35,6 +35,7 @@ type SiteService struct {
 	source   TraefikConfigSource
 	repo     domain.SiteOptionsRepository
 	path     string
+	trapURL  string // where Traefik finds the trap; empty = no traps
 	interval time.Duration
 
 	mu      sync.Mutex           // one sync at a time
@@ -44,6 +45,12 @@ type SiteService struct {
 // NewSiteService returns a service that writes the rules to path.
 func NewSiteService(source TraefikConfigSource, repo domain.SiteOptionsRepository, path string) *SiteService {
 	return &SiteService{source: source, repo: repo, path: path, interval: 10 * time.Second, missing: map[string]time.Time{}}
+}
+
+// WithTrap lets sites have the trap, which Traefik reaches at url.
+func (s *SiteService) WithTrap(url string) *SiteService {
+	s.trapURL = url
+	return s
 }
 
 // Run keeps the file in step with the routers of Traefik. Blocks until ctx is cancelled.
@@ -95,7 +102,7 @@ func (s *SiteService) Sync() error {
 		return err
 	}
 
-	rules := traefikinfra.BuildSiteRules(raw, entryPoints, options)
+	rules := traefikinfra.BuildSiteRules(raw, entryPoints, options, s.trapURL)
 	previous, err := traefikinfra.DecodeSiteRules(current)
 	if err != nil && len(current) > 0 {
 		slog.Warn("site rules file is damaged and will be replaced", "path", s.path, "err", err)
@@ -159,6 +166,8 @@ type SiteState struct {
 	Options domain.SiteOptions
 	Active  bool // false also when there is nothing to enforce
 
+	TrapActive bool // Traefik is serving the trap
+
 	Uncovered []string // other routers that may serve its domains without the options
 }
 
@@ -176,10 +185,19 @@ func (s *SiteService) Site(router string) (SiteState, error) {
 	for _, site := range domain.GroupSites(routers) {
 		if slices.ContainsFunc(site.Routers, func(r domain.Router) bool { return r.Name == router }) {
 			o := options.For(site.Keys)
-			return SiteState{Site: site, Options: o, Active: enforced(site, o), Uncovered: site.Uncovered(routers)}, nil
+			return SiteState{
+				Site: site, Options: o, Active: enforced(site, o), TrapActive: trapInForce(raw, site, o),
+				Uncovered: site.Uncovered(routers),
+			}, nil
 		}
 	}
 	return SiteState{}, ErrUnknownRouter
+}
+
+func trapInForce(raw *traefikinfra.RawDataDTO, site domain.Site, o domain.SiteOptions) bool {
+	return o.TrapPath != "" && slices.ContainsFunc(site.Routers, func(r domain.Router) bool {
+		return traefikinfra.TrapInForce(raw, r.Name, o.TrapPath)
+	})
 }
 
 // enforced reports whether every router of the site has the rules of o in force.

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -16,6 +17,9 @@ const (
 	DefaultMaxTokens = 4096
 	// replyTimeout is enough for a slow server to write DefaultMaxTokens.
 	replyTimeout = 5 * time.Minute
+	// maxReplyTimeout keeps a server that hangs from stopping the AI jobs for hours.
+	maxReplyTimeout = 15 * time.Minute
+	maxErrorDetail  = 300 // characters of the server's own explanation
 )
 
 // Client talks to a vLLM server's OpenAI-compatible /v1/chat/completions endpoint.
@@ -46,7 +50,7 @@ func NewClient(baseURL, model, apiKey string) *Client {
 // replies more time.
 func (c *Client) WithMaxTokens(n int) *Client {
 	c.maxTokens = n
-	c.httpClient.Timeout = max(replyTimeout, replyTimeout*time.Duration(n)/DefaultMaxTokens)
+	c.httpClient.Timeout = min(max(replyTimeout, replyTimeout*time.Duration(n)/DefaultMaxTokens), maxReplyTimeout)
 	return c
 }
 
@@ -95,7 +99,7 @@ func (c *Client) Chat(systemPrompt, userContent string) (reply string, usage Usa
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", Usage{}, fmt.Errorf("vLLM returned HTTP %d", resp.StatusCode)
+		return "", Usage{}, fmt.Errorf("vLLM returned HTTP %d%s", resp.StatusCode, errorDetail(resp.Body))
 	}
 
 	var chatResp chatResponse
@@ -109,6 +113,20 @@ func (c *Client) Chat(systemPrompt, userContent string) (reply string, usage Usa
 	first := chatResp.Choices[0]
 	chatResp.Usage.Truncated = first.FinishReason == "length"
 	return first.Message.Content, chatResp.Usage, nil
+}
+
+// errorDetail returns the start of an error response on one line, which usually says what is
+// wrong, such as a question and reply that do not fit in the context of the model.
+func errorDetail(body io.Reader) string {
+	data, _ := io.ReadAll(io.LimitReader(body, 4*maxErrorDetail)) // up to 4 bytes per character
+	text := []rune(strings.Join(strings.Fields(strings.ToValidUTF8(string(data), "")), " "))
+	if len(text) == 0 {
+		return ""
+	}
+	if len(text) > maxErrorDetail {
+		text = append(text[:maxErrorDetail], '…')
+	}
+	return ": " + string(text)
 }
 
 // ExplainBadReply adds to err, from reading a JSON reply, why the reply was unusable.

@@ -16,6 +16,8 @@ const (
 	limitPrefix = "janus-limit-"
 	allowPrefix = "janus-allow-"
 
+	trapService = "janus-trap"
+
 	// maxPriority is the highest priority Traefik accepts from users on any platform.
 	maxPriority = math.MaxInt32 - 1000
 )
@@ -37,6 +39,7 @@ var rateLimits = map[domain.RateLevel]rateLimit{
 type SiteRules struct {
 	Routers     map[string]siteRouter     `json:"routers,omitempty"`
 	Middlewares map[string]siteMiddleware `json:"middlewares,omitempty"`
+	Services    map[string]siteService    `json:"services,omitempty"`
 }
 
 type siteRouter struct {
@@ -48,6 +51,16 @@ type siteRouter struct {
 	Service       string          `json:"service"`
 	TLS           *TLSDTO         `json:"tls,omitempty"`
 	Observability json.RawMessage `json:"observability,omitempty"`
+}
+
+type siteService struct {
+	LoadBalancer struct {
+		Servers []siteServer `json:"servers"`
+	} `json:"loadBalancer"`
+}
+
+type siteServer struct {
+	URL string `json:"url"`
 }
 
 type siteMiddleware struct {
@@ -81,17 +94,25 @@ func DecodeSiteRules(data []byte) (SiteRules, error) {
 	return file.HTTP, err
 }
 
-// BuildSiteRules computes the rules for the routers Traefik has now.
-func BuildSiteRules(raw *RawDataDTO, entryPoints []EntryPointDTO, options domain.SiteOptionsByKey) SiteRules {
-	rules := SiteRules{Routers: map[string]siteRouter{}, Middlewares: map[string]siteMiddleware{}}
+// BuildSiteRules computes the rules for the routers Traefik has now. trapURL is where Traefik
+// finds the trap; empty = no traps.
+func BuildSiteRules(raw *RawDataDTO, entryPoints []EntryPointDTO, options domain.SiteOptionsByKey, trapURL string) SiteRules {
+	rules := SiteRules{Routers: map[string]siteRouter{}, Middlewares: map[string]siteMiddleware{}, Services: map[string]siteService{}}
 	for _, site := range domain.GroupSites(mapRouters(raw)) {
 		o := options.For(site.Keys)
-		if !o.HasRules() {
+		hasTrap := o.TrapPath != "" && trapURL != ""
+		if !o.HasRules() && !hasTrap {
 			continue
 		}
 		for _, r := range site.Routers {
 			dto := raw.Routers[r.Name]
 			if r.IsRedirect || !canBeCopied(dto) {
+				continue
+			}
+			if hasTrap {
+				rules.addTrap(r.Name, dto, o, trapURL)
+			}
+			if !o.HasRules() {
 				continue
 			}
 			rules.add(domain.SiteCopyName(r.Name), siteRouter{
@@ -144,6 +165,36 @@ func (s SiteRules) add(name string, r siteRouter, o domain.SiteOptions) {
 	}
 	r.Middlewares = append(ManagedNames(o), r.Middlewares...)
 	s.Routers[name] = r
+}
+
+// addTrap sends the trap path of router to Janus and nothing else, one point above the copy of
+// the router. It leaves out the middlewares of the application, which may change the path or
+// ask for a login, and always has a limit, to protect Janus.
+func (s SiteRules) addTrap(router string, dto RouterDTO, o domain.SiteOptions, trapURL string) {
+	if o.RateLimit == domain.RateOff {
+		o.RateLimit = domain.RateNormal
+	}
+	s.add(domain.TrapRouterName(router), siteRouter{
+		Rule:        "(" + dto.Rule + ") && " + trapMatcher(o.TrapPath),
+		RuleSyntax:  copiedSyntax(dto.RuleSyntax),
+		Priority:    dto.Priority + 2,
+		EntryPoints: dto.EntryPoints,
+		Service:     trapService,
+		TLS:         dto.TLS,
+	}, o)
+	var service siteService
+	service.LoadBalancer.Servers = []siteServer{{URL: trapURL}}
+	s.Services[trapService] = service
+}
+
+func trapMatcher(path string) string {
+	return "(Path(`" + strings.TrimSuffix(path, "/") + "`) || PathPrefix(`" + path + "`))"
+}
+
+// TrapInForce reports whether Traefik accepted the trap of router at path.
+func TrapInForce(raw *RawDataDTO, router, path string) bool {
+	r, ok := raw.Routers[domain.TrapRouterName(router)+"@file"]
+	return ok && r.Status != "disabled" && strings.HasSuffix(r.Rule, trapMatcher(path))
 }
 
 // ManagedNames returns the middlewares that enforce o. Their names change with their content,

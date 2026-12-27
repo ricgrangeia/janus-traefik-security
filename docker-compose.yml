@@ -60,6 +60,8 @@ services:
       JANUS_SHIELD_STATE_PATH: ${JANUS_SHIELD_STATE_PATH:-/app/data/shield_state.json}
       # Internal URL Traefik uses to reach Janus's /auth endpoint (forwardAuth address).
       JANUS_INTERNAL_URL: ${JANUS_INTERNAL_URL:-http://janus:9090}
+      # Port of the trap for AI agents. Only Traefik uses it: do not publish it.
+      JANUS_TRAP_PORT: ${JANUS_TRAP_PORT:-9091}
       # AI severity threshold (1-10) for automatic IP blocking. Default: 10.
       JANUS_AUTO_BLOCK_MIN: ${JANUS_AUTO_BLOCK_MIN:-10}
       # Path to Traefik's JSON access log inside the Janus container.

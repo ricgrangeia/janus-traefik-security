@@ -398,6 +398,9 @@ func (a *TrafficAnalyzer) poll() {
 		if ip == "" {
 			return
 		}
+		if domain.IsTrapRouter(e.RouterName) {
+			return // its answers are always fine and would hide the errors of an attacker
+		}
 		ts := parseTime(e.StartUTC, e.Time)
 		router, _ := domain.OriginalRouter(e.RouterName)
 		updates = append(updates, parsedRequest{

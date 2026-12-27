@@ -143,6 +143,24 @@ var dbMigrations = []migration{
 			allowed_ips TEXT NOT NULL DEFAULT ''
 		);
 	`},
+	// One row per day, visitor and trap. solved_at is empty until the visitor follows the
+	// instruction; opened_by is another address that used the code given to this one.
+	{10, `
+		ALTER TABLE site_options ADD COLUMN trap_path TEXT NOT NULL DEFAULT '';
+		CREATE TABLE IF NOT EXISTS trap_visits (
+			day        TEXT    NOT NULL,
+			ip         TEXT    NOT NULL,
+			host       TEXT    NOT NULL,
+			path       TEXT    NOT NULL,
+			user_agent TEXT    NOT NULL DEFAULT '',
+			visits     INTEGER NOT NULL DEFAULT 0,
+			last_seen  TEXT    NOT NULL,
+			solved_at  TEXT    NOT NULL DEFAULT '',
+			solve_ms   INTEGER NOT NULL DEFAULT 0,
+			opened_by  TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY (day, ip, host, path)
+		);
+	`},
 }
 
 // migrateUp runs all pending migrations in order.

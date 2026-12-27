@@ -6,6 +6,20 @@ Janus uses [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.0] — 2026-12-27
+
+### Added
+
+- Trap for AI agents, turned on per site: a false page with an instruction that a plain scanner does not follow. The Access tab shows who did and how long it took, and Telegram gets one alert per IP and day. Nobody is blocked
+
+### Fixed
+
+- When the AI server refuses a request, the message now includes its explanation, such as a question and reply that do not fit in the context of the model
+- An executive summary cut short at the token limit looked complete; it now says so
+- With a high `VLLM_MAX_TOKENS`, Janus could wait hours for an AI server that hangs. It now waits 15 minutes at most
+
+---
+
 ## [1.5.2] — 2026-12-27
 
 ### Added

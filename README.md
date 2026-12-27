@@ -1,7 +1,7 @@
 # Janus — Traefik Security Bridge
 
 [![CI](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml/badge.svg)](https://github.com/ricgrangeia/janus-traefik-security/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-1.5.2-6366f1)
+![Version](https://img.shields.io/badge/version-1.6.0-6366f1)
 ![Go](https://img.shields.io/badge/Go-1.25-00ADD8)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -207,6 +207,7 @@ The "⚙ Options" button of each route applies to every route of the same domain
 - **Login:** the application has its own login, is protected in Traefik, or is public on purpose. It only changes the score and the suggestions; it does not add a login.
 - **Request limit per visitor:** normal (50 per second, bursts of 100) or relaxed (100 per second, bursts of 300).
 - **Who can enter:** everyone, or only some IPs and ranges.
+- **Trap for AI agents:** a false page that shows who follows its instruction. See [below](#trap-for-ai-agents).
 
 > ⚠ **Changes to a site made while Janus is down do not count until it is back.** With a limit or a list of IPs, Traefik goes on using Janus's copy of the routes. If you add a login to such a site in that time, **it stays open without the login**. Start Janus, or delete `janus-sites.yaml`, before relying on the change.
 
@@ -218,6 +219,23 @@ The options follow the domains in `Host()`. A route that reaches the same site i
 For the limit and the IPs, Janus writes to `janus-sites.yaml` a copy of the routers of the site, with the extra rules and a priority one point higher. The copies follow changes to the originals within about 10 seconds while Janus is up.
 
 </details>
+
+### Trap for AI agents
+
+Write a path in "Trap for AI agents", such as `/backup/`, and Janus serves a false page there. The page tells, in plain English, how to find a second address, which is never written. A plain scanner stops at the page; an AI agent usually reads the instruction and goes on. The result, with the seconds it took, is in the Access tab, and Telegram gets one alert per IP and day.
+
+- **It is a strong sign, not proof:** a curious person can do the same. Nobody is blocked.
+- **Choose a path the site does not use.** Everything under it stops reaching the application. Attackers often look for `/backup/`, `/old/` or `/admin-backup/`.
+- **To make it easier to find,** add the path to the `robots.txt` of the site. Well-behaved bots will stay away, and those who ignore the file will look:
+
+  ```
+  User-agent: *
+  Disallow: /backup/
+  ```
+
+- **Each code belongs to one IP.** If another address opens it, Janus notes it but does not accuse that address, which may only have been sent the link.
+- Visits to the trap do not count for the error rate or appear in the list of IPs, so they cannot hide an attack. Behind the Cloudflare proxy, Janus sees Cloudflare's address.
+- The trap has a port of its own (`JANUS_TRAP_PORT`), which has neither the login nor the API. Do not publish it. While Janus is down, only the trap stops answering.
 
 ### Removing Janus
 
@@ -291,7 +309,8 @@ Everything is set with environment variables. The defaults are those of Janus it
 | `JANUS_BLOCK_BASE_MIN` | `30` | Minutes of the first automatic block |
 | `JANUS_BLOCK_STEP_MIN` | `30` | Minutes added for each repeat within 24 hours |
 | `JANUS_BLOCK_MAX_MIN` | `1440` | Longest automatic block, in minutes |
-| `JANUS_INTERNAL_URL` | `http://janus:9090` | Address Traefik uses to reach Janus, only for `janus-gate` |
+| `JANUS_INTERNAL_URL` | `http://janus:9090` | Address Traefik uses to reach Janus, for `janus-gate` and, with its own port, for the trap |
+| `JANUS_TRAP_PORT` | `9091` | Port of the trap, reached only by Traefik |
 | `JANUS_AUTO_WHITELIST_OWN_IP` | `false` | See [Dynamic home IP](#dynamic-home-ip) |
 
 ### Access log and data
@@ -361,6 +380,7 @@ Send `Authorization: Bearer <JANUS_API_TOKEN>`.
 | `GET` `POST` `DELETE` | `/api/v1/intel/whitelist` | Trusted IPs; to change them, `{"ip":"203.0.113.5"}` |
 | `GET` | `/api/v1/site?router=app@docker` | Options of a site, and whether Traefik is applying them |
 | `PUT` | `/api/v1/site` | Replace them (see below) |
+| `GET` | `/api/v1/trap` | Visits to the traps in the last 30 days |
 | `GET` | `/api/v1/access` | IPs seen. Parameters: `days`, `country`, `verdict`, `sort`, `order`, `page`, `page_size` |
 | `GET` | `/api/v1/access/map?days=7` | Countries and cities of the malicious IPs |
 | `GET` | `/api/v1/access/alerts` | Recent traffic spikes |
@@ -373,7 +393,7 @@ Send `Authorization: Bearer <JANUS_API_TOKEN>`.
 `days` is 1, 7, 30 or 90 in the access calls. The options of a site:
 
 ```json
-{"router": "app@docker", "login": "app", "rate_limit": "relaxed", "allowed_ips": []}
+{"router": "app@docker", "login": "app", "rate_limit": "relaxed", "allowed_ips": [], "trap_path": ""}
 ```
 
 `login` is `app`, `traefik`, `public` or empty; `rate_limit` is `normal`, `relaxed` or empty.

@@ -41,6 +41,7 @@ type Server struct {
 	IPHistory       *app.IPHistoryService
 	SpikeAlerts     *app.SpikeAlertService
 	Sites           *app.SiteService // nil without SQLite
+	Traps           *app.TrapService // nil without SQLite
 	LogTailer       *janusLogs.AccessLogTailer
 	TrafficAnalyzer *janusLogs.TrafficAnalyzer
 	HistoryRepo     storage.Store
@@ -91,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("/api/v1/access/ip/{ip}", s.handleIPHistory)
 
 	protected.HandleFunc("/api/v1/site", s.handleSite)
+	protected.HandleFunc("GET /api/v1/trap", s.handleTrap)
 
 	protected.HandleFunc("/api/v1/ai/consult", s.handleConsult)
 	protected.HandleFunc("/api/v1/ai-insights", s.handleAIInsights)
@@ -554,14 +556,15 @@ func (s *Server) handleConsult(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "AI or history not configured")
 		return
 	}
-	summary, tokens, err := s.ConsultSvc.ExecutiveSummary()
+	summary, usage, err := s.ConsultSvc.ExecutiveSummary()
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, 0, map[string]any{
 		"summary":     summary,
-		"tokens_used": tokens,
+		"tokens_used": usage.TotalTokens,
+		"truncated":   usage.Truncated,
 	})
 }
 

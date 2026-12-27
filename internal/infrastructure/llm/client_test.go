@@ -18,7 +18,7 @@ func TestMaxTokensIsSentAndAllowsMoreTime(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
 	}))
 	defer srv.Close()
-	for n, timeout := range map[int]time.Duration{DefaultMaxTokens: replyTimeout, 8192: 2 * replyTimeout, 1024: replyTimeout} {
+	for n, timeout := range map[int]time.Duration{DefaultMaxTokens: replyTimeout, 8192: 2 * replyTimeout, 1024: replyTimeout, 131072: maxReplyTimeout} {
 		c := NewClient(srv.URL, "m", "").WithMaxTokens(n)
 		if _, _, err := c.Chat("s", "u"); err != nil {
 			t.Fatal(err)
@@ -26,6 +26,18 @@ func TestMaxTokensIsSentAndAllowsMoreTime(t *testing.T) {
 		if got.MaxTokens != n || c.httpClient.Timeout != timeout {
 			t.Errorf("%d: sent %d, timeout %v", n, got.MaxTokens, c.httpClient.Timeout)
 		}
+	}
+}
+
+func TestServerErrorIsExplained(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("{\"message\":\n \"maximum context length is 8192 tokens\"}" + strings.Repeat("é", 1000)))
+	}))
+	defer srv.Close()
+	_, _, err := NewClient(srv.URL, "m", "").Chat("s", "u")
+	if err == nil || !strings.Contains(err.Error(), `HTTP 400: {"message": "maximum context length is 8192 tokens"}`) || len([]rune(err.Error())) > maxErrorDetail+40 {
+		t.Errorf("err = %v", err)
 	}
 }
 

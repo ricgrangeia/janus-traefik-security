@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/janus-project/janus/internal/infrastructure/netinfo"
 )
 
 const (
@@ -243,17 +244,9 @@ func requestIsTLS(r *http.Request) bool {
 // last X-Forwarded-For entry, the one the proxy itself added; earlier entries come from
 // the client and can be forged.
 func (g *Guard) clientIP(r *http.Request) string {
-	peer, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		peer = r.RemoteAddr
-	}
-	xff := r.Header.Values("X-Forwarded-For")
-	if len(xff) == 0 || g.trustedProxy == nil || !g.trustedProxy(peer) {
-		return peer
-	}
-	last := xff[len(xff)-1]
-	last = strings.TrimSpace(last[strings.LastIndex(last, ",")+1:])
-	if net.ParseIP(last) == nil {
+	peer := netinfo.PeerIP(r)
+	last := netinfo.LastForwardedFor(r)
+	if last == "" || g.trustedProxy == nil || !g.trustedProxy(peer) {
 		return peer
 	}
 	return last

@@ -10,7 +10,9 @@ import (
 	"log"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,6 +38,7 @@ import (
 	janusWeb "github.com/janus-project/janus/internal/web"
 	"github.com/janus-project/janus/internal/web/api"
 	"github.com/janus-project/janus/internal/web/auth"
+	"github.com/janus-project/janus/internal/web/trap"
 	"rsc.io/qr"
 )
 
@@ -49,6 +52,7 @@ type config struct {
 	VLLMModel           string
 	VLLMAPIKey          string
 	VLLMMaxTokens       int
+	TrapPort            string
 	AIAuditInterval     time.Duration
 	ReviewInterval      time.Duration
 	JanusEnv            string
@@ -181,6 +185,17 @@ func main() {
 		sites = app.NewSiteService(client, sqliteRepo, filepath.Join(filepath.Dir(cfg.ShieldPath), siteRulesFile))
 	}
 
+	// ── Trap for AI agents: served on a port of its own ───────────────────
+	var traps *app.TrapService
+	if sites != nil {
+		if url, err := trapURL(cfg.JanusInternalURL, cfg.TrapPort); err != nil {
+			slog.Error("the trap is off", "err", err)
+		} else {
+			sites.WithTrap(url)
+			traps = app.NewTrapService(sqliteRepo, sqliteRepo, cfg.AccessRetentionDays)
+		}
+	}
+
 	// ── Self-heal: re-trust our own public IP on every (re)start ─────────
 	// Fixes lockouts caused by a dynamic ISP IP changing between restarts —
 	// restarting the container is enough to recover admin access.
@@ -205,6 +220,10 @@ func main() {
 	var notifier *telegram.Notifier
 	if cfg.TelegramToken != "" {
 		notifier = telegram.NewNotifier(cfg.TelegramToken, cfg.TelegramChatID).WithBaseURL(cfg.TelegramAPIURL)
+	}
+
+	if traps != nil && notifier != nil {
+		traps.WithNotifier(notifier)
 	}
 
 	pulseMonitor := pulse.NewMonitor(cfg.AlertThreshold)
@@ -415,6 +434,7 @@ func main() {
 		IPHistory:       ipHistory,
 		SpikeAlerts:     spikeAlerts,
 		Sites:           sites,
+		Traps:           traps,
 		LogTailer:       logTailer,
 		TrafficAnalyzer: trafficAnalyzer,
 		HistoryRepo:     historyRepo,
@@ -474,6 +494,17 @@ func main() {
 		startWorker("spike-alerts", spikeAlerts.Run)
 	}
 
+	var trapSrv *http.Server
+	if traps != nil {
+		startWorker("trap-purge", traps.Run)
+		trapSrv = trap.NewServer(":"+cfg.TrapPort, trap.Handler{Service: traps, IsTraefik: netinfo.HostMatcher(cfg.TraefikURL, 2*time.Second)})
+		go func() {
+			if err := trapSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("the trap is off", "err", err)
+			}
+		}()
+	}
+
 	addr := ":" + cfg.Port
 	httpSrv := &http.Server{
 		Addr:              addr,
@@ -504,12 +535,29 @@ func main() {
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		slog.Warn("HTTP server shutdown", "err", err)
 	}
+	if trapSrv != nil {
+		if err := trapSrv.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("trap server shutdown", "err", err)
+		}
+	}
 
 	wg.Wait()
 	slog.Info("Janus stopped cleanly")
 }
 
 // ── Config ────────────────────────────────────────────────────────────────
+
+// trapURL is where Traefik finds the trap: the same host as Janus, on the port of the trap.
+func trapURL(internalURL, port string) (string, error) {
+	u, err := url.Parse(internalURL)
+	if err != nil || u.Hostname() == "" {
+		return "", fmt.Errorf("JANUS_INTERNAL_URL %q has no host", internalURL)
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", fmt.Errorf("JANUS_TRAP_PORT %q is not a port", port)
+	}
+	return "http://" + net.JoinHostPort(u.Hostname(), port), nil
+}
 
 // blockEntryPoints parses JANUS_BLOCK_ENTRYPOINTS; "off" leaves the blocking to janus-gate.
 func blockEntryPoints(value string) []string {
@@ -526,6 +574,7 @@ func loadConfig() config {
 	cfg := config{
 		TraefikURL:             getEnv("TRAEFIK_API_URL", "http://traefik:8080"),
 		Port:                   getEnv("JANUS_PORT", "9090"),
+		TrapPort:               getEnv("JANUS_TRAP_PORT", "9091"),
 		AlertThreshold:         0.10,
 		VLLMURL:                getEnv("VLLM_API_URL", ""),
 		VLLMModel:              getEnv("VLLM_MODEL", "qwen2.5-7b-instruct"),

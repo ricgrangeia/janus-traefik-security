@@ -42,6 +42,7 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request) {
 		Login:      domain.LoginKind(body.Login),
 		RateLimit:  domain.RateLevel(body.RateLimit),
 		AllowedIPs: body.AllowedIPs,
+		TrapPath:   body.TrapPath,
 	}.Normalized()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -53,7 +54,7 @@ func (s *Server) saveSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("site options changed", "router", body.Router, "login", options.Login,
-		"rate_limit", options.RateLimit, "allowed_ips", len(options.AllowedIPs))
+		"rate_limit", options.RateLimit, "allowed_ips", len(options.AllowedIPs), "trap_path", options.TrapPath)
 	warning := ""
 	if syncErr != nil {
 		slog.Warn("site rules not updated", "err", syncErr)
@@ -90,11 +91,14 @@ func ToSiteDTO(router string, s app.SiteState, warning string) SiteDTO {
 			Login:      string(s.Options.Login),
 			RateLimit:  string(s.Options.RateLimit),
 			AllowedIPs: append([]string{}, s.Options.AllowedIPs...),
+			TrapPath:   s.Options.TrapPath,
 		},
 		Site:     s.Keys,
 		HasRules: s.Options.HasRules(),
 		Active:   s.Active,
 		Warning:  warning,
+
+		TrapActive: s.TrapActive,
 
 		HasDomain: s.HasDomain(),
 		Uncovered: append([]string{}, s.Uncovered...),

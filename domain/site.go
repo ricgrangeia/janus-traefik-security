@@ -39,13 +39,14 @@ type SiteOptions struct {
 	Login      LoginKind
 	RateLimit  RateLevel
 	AllowedIPs []string // addresses or CIDR ranges; empty = everyone
+	TrapPath   string   // where the trap for AI agents is served; empty = no trap
 }
 
-// HasRules reports whether Traefik has anything to enforce for the site.
+// HasRules reports whether visitors of the site are limited in any way. The trap is not a rule.
 func (o SiteOptions) HasRules() bool { return o.RateLimit != RateOff || len(o.AllowedIPs) > 0 }
 
 // IsZero reports whether nothing was chosen.
-func (o SiteOptions) IsZero() bool { return o.Login == LoginUnset && !o.HasRules() }
+func (o SiteOptions) IsZero() bool { return o.Login == LoginUnset && !o.HasRules() && o.TrapPath == "" }
 
 // Normalized validates the options and returns them with every address in its canonical form.
 func (o SiteOptions) Normalized() (SiteOptions, error) {
@@ -55,6 +56,11 @@ func (o SiteOptions) Normalized() (SiteOptions, error) {
 	if !slices.Contains([]RateLevel{RateOff, RateNormal, RateRelaxed}, o.RateLimit) {
 		return o, fmt.Errorf("unknown rate limit %q", o.RateLimit)
 	}
+	trap, err := normalizeTrapPath(o.TrapPath)
+	if err != nil {
+		return o, err
+	}
+	o.TrapPath = trap
 	var ips []string
 	for _, text := range o.AllowedIPs {
 		ip, err := normalizeRange(text)
